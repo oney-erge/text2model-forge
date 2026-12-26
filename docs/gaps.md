@@ -16,7 +16,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 | --- | --- | --- |
 | 1 | [G9](#g9-bodies-have-no-hands-that-open-or-hold) Hands | The most visible flaw at close range |
 | 2 | [G14](#g14-no-cloth-on-sculpted-bodies) Cloth | Skirts and coats bend with the legs like rubber |
-| 3 | [G11](#g11-no-check-looks-at-a-generated-picture-or-fighter) Review of the finished fighter | Drawings are checked, the model and its motion are not |
+| 3 | [G68](#g68-a-weapon-came-with-a-head-at-both-ends) Weapons with two heads | A fault of drawings that no measurement notices |
 
 ## From words to shape
 
@@ -151,8 +151,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done later:** faults of meaning. `must PART "FACT"` says what a drawing has to show, `sculpt --review` asks the local vision model and draws again after a clear no. Code: `reviewing.py`, on top of the existing `asset_judge.py`. On 64 facts about our own drawings the 4B model was right 61 times, at 2.8 s each. Skin colour, a missing hood or a stray flame are caught. A sword with a blade at both ends is not, so that stays a measurement on the outline.
 - **Done later:** `program build` runs `program compare` on the figures of a pack and names the ones that do not belong ([G50](#g50-a-game-needed-scripts-of-its-own-between-the-forge-and-its-engine)).
 - **Done later:** the lighter files of a `model` line are compared with the full model, and a level that lost too much of its outline or paint is refused ([G8](#g8-meshes-are-heavy-and-have-no-lower-levels-of-detail)). That compares a model with itself. It does not say that the model is good.
-- **Still open:** nothing looks at the motion of the finished fighter.
-- **Suggested:** render eight directions of each phase and check for detached pieces, stretched skin and feet below the ground.
+- **Done later:** the finished sheets are looked at for pieces that touch the figure nowhere and for a single frame that does not belong ([G65](#g65-nothing-looked-at-the-finished-figure-for-lost-pieces-and-single-wrong-frames)).
+- **Still open:** stretched skin and a hand inside the body are not found, because they do not change the outline.
 
 ### G12. The weight solver was slow and leaked across gaps
 
@@ -449,6 +449,91 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Done:** `program sculpt --tries N` draws N seeds beside the chosen picture without replacing it.
 
+### G63. A hand closed on the air beside what it holds
+
+**Status: Closed.**
+
+- **Seen:** the pole of a lamp stood 37 centimetres from the hand that carried it, and the shaft of a pike with a pennant 18. In small pictures it looked like a weapon held a little oddly, so the pike was in a finished game.
+- **Cause:** the hand closed at the middle of the outline of the thing. That is where the shaft is only while its two sides are alike. A pennant on one side, or a lamp whose model came out deeper than it was drawn, moves the middle away from the shaft.
+- **Done:** the hand looks for the shaft. The thing is cut across at the height of the grip, and a piece that runs through at least 0.6 of the length of the longest one counts as a shaft, so a second handle or a tassel does not. If the nearest shaft is within half a fist of the middle of the hand, nothing moves. Otherwise the thing is moved until the hand closes on it, and the report says by how much (`moved_into_hand_m`). Where nothing of the thing is at the height of its grip, `faults` says so. Code: `beside` and `painted_prop` in `embody.py`.
+- **Checked:** on 148 things that the figures of a game hold. 145 were held already and keep their place. 117 of the figures were compiled with the old and the new code on one computer: 115 models are the same to the byte, and the other two are the pike and the rod. Three were beside the hand: the lamp, the pike and a rod with a bauble, by 2.6, 2.5 and 0.6 fists. Test: `test_a_hand_closes_on_the_shaft_and_not_on_the_middle_of_the_outline`.
+- **Still open:** a shaft that is bent far to the side at its grip is held where it is, and the arm does not go to meet it.
+
+### G64. The drawing was told things that nobody wrote for it
+
+**Status: Closed.**
+
+- **Seen:** the pages of [G66](#g66-faults-were-in-plain-sight-and-too-small-to-see) show every word a drawing was asked for with, and some were written for nobody but the player. "The same goblin who mocks the archers" was one. A "deserter with a longbow" had once come back with a second bow for this reason, and a filter for the names of weapons was the answer to that one case.
+- **Cause:** the drawing of a body is asked for with more than its `sculpt` line: the title of the program, and the `style` and `dress` its group shares. The title could not be kept from the drawing, and a shared line could be replaced and not be left out.
+- **Done:** `called "WORDS"` says what the drawing is told it shows, and the title stays a title. `without NAME ...` leaves shared lines out, also those that `like` takes over. A program without these lines keeps its revision, its words and its drawing. Code: `subject` in `program.py`, `_left_out` in `syntax.py`. Tests: `test_a_drawing_is_told_what_it_shows_and_not_the_title_of_the_figure`, `test_a_program_leaves_out_what_its_set_shares`.
+- **Checked:** the jester was drawn with three seeds under his title and with the same three as `called "Goblin jester"`. All six are good jesters without a bow, so for this title the line made no difference that can be seen. What it gives is a way to say it, without a new filter for the next title.
+- **Still open:** the kit has one word for each way to strike, and a thing with another outline has to borrow one. A shovel is an `axe` for its blow. The word is not in the prompt of the drawing, but whoever reads the program is misled.
+
+### G65. Nothing looked at the finished figure for lost pieces and single wrong frames
+
+**Status: Closed for what the outline shows.**
+
+- **Seen:** the check that [G11](#g11-no-check-looks-at-a-generated-picture-or-fighter) left open. A game looked through 167 figures by eye and with scripts of its own to find a shield that floats before the arm, a foot in the air and frames that do not go with the ones beside them.
+- **Done:** every sheet says for each frame how much of the figure touches the rest of it nowhere (`loose`), and how much of it is elsewhere in this frame only (`alone`). `faults` puts what is over the limits `loose` and `alone` of `[sprites]` into sentences. Code: `sheet_facts.py`. Tests: `test_a_sheet_says_what_is_loose_and_what_is_elsewhere_for_one_frame`, `test_what_fails_is_said_in_sentences`.
+- **Checked:** all sheets of the 167 figures from eight directions, 9,596 sheets in 37 seconds. Three figures have a loose piece, and all three are real faults: a shield, a foot and the tip of a staff. Sixteen have a frame that agrees with neither neighbor, in blows, hits and staggers. Fast blows of light weapons come close to that limit, so this sentence asks for a look and is not always a fault. The limits were set on these figures, so another set may need others.
+- **Still open:** a fault inside the outline, such as a hand that goes through a chest, is not measured. A leg that a dark cloak hides makes a foot loose for a moment, and that is told as well.
+
+### G66. Faults were in plain sight and too small to see
+
+**Status: Closed.**
+
+- **Seen:** drawings were looked at as thumbnails on a contact sheet, twenty at a time. Sixteen of 167 figures passed that look and had a fault: a salamander with two tails, a bull with ear tags, a spade with two blades, two broken bows, a statue on its pedestal. They were found when all drawings were looked at again at 300 pixels and more, after the models were made and rendered.
+- **Cause:** the forge asked for a look at the drawings and left it to everyone how to do that. The words a drawing was made from were in another file.
+- **Done:** `program build --stop-after drawings` draws a whole pack and stops before the expensive part. It writes pages that show every drawing 480 pixels high beside all the words it was asked for with, its seed and the seeds that were refused. `--stop-after models`, `program sculpt --stop-after drawing` and `--tries` write the same pages. A build that has `faults` writes pages with the frame before, the frame and the one after it. Code: `look_pages.py`. Tests: `test_look_pages.py`.
+- **Checked:** on the drawings and sheets of a game. The first pages showed the words of [G64](#g64-the-drawing-was-told-things-that-nobody-wrote-for-it) and the holes of [G70](#g70-dark-cloth-was-cut-away-with-the-backdrop), which nobody had noticed in 933 drawings.
+
+### G67. A new measure rendered every figure again
+
+**Status: Closed.**
+
+- **Seen:** adding a measure or changing a limit made every figure of a game out of date, about two hours of rendering for the same pictures.
+- **Cause:** what makes the pictures and what only reads them were in one file, and a sheet was compared with the whole file.
+- **Done:** `sheet_making.py` makes pixels, `sheet_facts.py` measures them. `made_from` covers the first and `measured_from` the second. When only the second differs, a build measures the finished sheets and starts no Blender. Test: `test_a_new_measure_is_asked_of_finished_sheets`.
+- **What it costs once:** the pictures of older builds carry the old kind of `made_from`, so the first build after this change renders every figure one more time.
+
+### G68. A weapon came with a head at both ends
+
+**Status: Open.**
+
+- **Seen:** a spade was drawn with a second blade at its lower end, and again after it had got new words, three drawings in all. It became a pick, which came out right. A hammer stood on a foot of stone.
+- **Tried:** the width of both ends beside the shaft, on 147 weapons in use and 92 drawings that were replaced. The narrower end of the three spades is 4.5 to 5.5 shafts wide. That of an anchor, which is right, is 5.7 and that of a staff with a bell 4.3. No limit separates them, so there is no such check.
+- **Suggested:** let the local reviewer ([G11](#g11-no-check-looks-at-a-generated-picture-or-fighter)) ask whether the lower end is plain, for the kinds of weapon that have one head. It was not tried on these drawings.
+
+### G69. Every figure is rendered from sides that its game never shows
+
+**Status: Closed.**
+
+- **Seen:** the game shows its soldiers from behind and its foes from the front, three of eight sides and a fourth in some actions. All eight were rendered, packed and kept, because `directions` knew only 1, 4 and 8, and the four of them are the straight ones.
+- **Done:** `directions` also takes names, such as `south,southeast,southwest,north`. The order they are written in changes nothing. A set piece is painted from the sides that are named. Code: `sides` in `Camera`. Tests: `test_a_camera_can_name_the_sides_a_game_shows`, `test_a_set_piece_is_painted_from_where_the_camera_looks`.
+- **Measured:** one sculpted fighter with seven actions on an RTX 3080 Laptop: 42 seconds and 31 MB with eight sides, 31 seconds and 15 MB with four, 28 seconds and 11 MB with three.
+
+### G70. Dark cloth was cut away with the backdrop
+
+**Status: Closed for new drawings.**
+
+- **Seen:** the shaded side of dark figures ended in tatters. A black skirt lost a strip along its whole length, a round hammer head a bite, a fool's cap its tip. It looked like worn cloth in a dark style, so it was taken for the drawing. The drawings were whole.
+- **Cause:** the cutter asks for the hue of the backdrop at any brightness, so that a dim corner of the screen goes too. A real screen is pale. The hue of black cloth beside it is mostly the light that falls on it from there, and the flood ran into it.
+- **Measured:** on 933 drawings of a game, 142 had lost more than half a part in a hundred, 64 more than one. Among them are 38 and 11 of 168 bodies, 26 and 15 of 133 weapons. The worst weapon had lost eight.
+- **Done:** a dark patch that the flood took is given back when it begins at an edge. Paint has the bright screen within a few pixels all along its outer side, and a shadow has its own half-shade there. Of 1,175 larger dark patches in these drawings, 513 have the screen along at least nine tenths of that side and count as paint. The others are spread evenly from none to nine tenths. They were removed before and still are. What is given back loses the light of the screen. Code: `_shaded_side` in `studio_comfy.py`, used by everything that cuts a drawing out, Studio too. Tests: `test_chroma_alpha_keeps_a_side_in_the_shade_and_no_shadow`, with the colors of three real drawings.
+- **Checked:** 156 drawings with the old and the new cutter. Where no such patch was found the files are the same to the byte. Three pages of results were looked at before and after, the doubtful ones first: the skirt, the hammer and the cap are whole, and the shadows under a cart, a shield and an anchor are still gone.
+- **Drawings that exist** stay as they are cut. A model follows from its cutout, and most cutouts change by at least a few pixels, so a finished set would be modelled, painted and judged all over again. Deleting `front.png` of a part cuts its kept drawing again. Test: `test_drawings_are_reused_until_their_words_change`.
+- **Still open:** a dark coat that runs into the shadow at its feet is one patch with it and is judged as one.
+
+### G71. A figure made on another computer counted as another figure
+
+**Status: Partly closed.**
+
+- **Seen:** a game was drawn on one computer and finished on another. After a change to the forge, 65 of 117 models that were put together again on the second computer had other bytes than the first one had written, so all their sheets would have been rendered again.
+- **Cause:** the two processors round differently. The numbers of such a model are mostly 0.0000000002 metres apart at most, and the comparison was made on bytes.
+- **Done:** `made_from` compares a model to a millionth of a metre, and what Blender is asked in the same way. The model itself and its hash in the manifest are untouched. Code: `_as_seen` in `spriting.py`. Test: `test_the_last_digits_of_another_processor_are_no_change`.
+- **Checked:** 18 figures of the other computer, chosen by chance. None had counted as the same before, 14 do now.
+- **Still open:** two of the other four differ by millimetres. Whether both computers held the same drawings of these two was not checked, so it may be another step of the fit or simply another drawing.
+
 ## Running it
 
 ### G20. Setup of the small geometry model was undocumented
@@ -514,14 +599,15 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** the game that found these gaps kept about 350 lines of Python, two PowerShell scripts and two JSON lists between the forge and its engine. The lists named every program a second time, with its kit, its final size, its outline, shadow and round corners, the light of every effect and where each file goes. The scripts scaled pictures, drew rims in a color of their own, packed effects into channels, cut portraits with a guessed share of the figure and copied sheets. A second game would have needed all of it again.
 - **Done:** a program says these things itself. `kit NAME` names its kit, so no command has to be told. `finish` gives a picture its size and edges, `portrait PIXELS` cuts the head down to the measured chest. `program build` takes one program or a pack, a file with one `deliver "PROGRAM" to "PLACE"` line for each program or group of programs. It draws, models, renders and finishes, and delivers only finished files. What a program delivers follows from its lines, see [Build a whole game](asset-language.md#build-a-whole-game). `pack.json` records revisions, models and licences, and stays `needs_review`. Code: `packing.py`, `finishing.py`. Tests: `test_program_build.py`. Example: [skirmish.pack](../examples/asset-language/pack/skirmish.pack).
 - **Measured:** the game's 67 programs build from one pack file of 31 lines: 27 figures with 2,700 sheets and masks, a battlefield, three gates, an arrow, 34 programs of pictures and the interface frames. With every drawing and model already made, rendering and delivering 63 of them took 53 minutes on an RTX 3080 Laptop. The four paintings that were new took 42 seconds each. A build after which nothing has changed takes 17 seconds and writes no file.
-- **Still open:** one build runs its programs one after another. Drawings of different programs could share a loaded model, and renders could run beside drawings.
+- **Done later:** the programs of a pack are drawn and modelled stage by stage, so each model loads once for all of them, and `--stop-after models` lets a second build render while the card works on the next round.
+- **Still open:** inside a stage one step waits for the other. The card stands still while a finished drawing is cut out, and Blender waits while the sheets of the last figure are packed.
 
 ### G51. A game engine could not read the manifests as they were
 
 **Status: Closed.**
 
 - **Seen:** `cells` was a list of lists, `contact` was `null` on most sheets and `frames.json` was a map with the names of the frames as keys. The JSON reader of the game's engine reads none of the three, so a script rewrote every manifest.
-- **Done:** a cell is an object with `x`, `y`, `width`, `height`, `foot_x` and `foot_y`. A value that does not apply is left out. `frames.json` is a list. `sprites.json` is `schema_version` 3 and `frames.json` 2. Test: `test_a_strict_reader_can_load_every_manifest`, which walks a whole manifest and fails on a list in a list or an empty value.
+- **Done:** a cell is an object with `x`, `y`, `width`, `height`, `foot_x` and `foot_y`. A value that does not apply is left out. `frames.json` is a list. `sprites.json` is `schema_version` 3 (4 since [G62](#g62-a-blow-had-one-picture-and-the-pose-after-it-six)) and `frames.json` 2. Test: `test_a_strict_reader_can_load_every_manifest`, which walks a whole manifest and fails on a list in a list or an empty value.
 
 ### G52. Every game writes its own reader
 
@@ -620,6 +706,28 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Cause:** the words of the kind `effect` asked for a black background and named the ground only in a list at their end. The drawing model takes no negative prompt, and fire comes with a floor ([G27](#g27-things-are-drawn-with-what-usually-comes-with-them)). For `look real` they even asked for a dark room.
 - **Done:** the kind says it itself, in the words that worked and in the first place: one single effect floating alone in empty darkness. The words of the program follow. The darkness goes on past all four edges, which is how full pictures already ask for no frame. `program sculpt --review` asks the reviewer about it, too. Code: `prompt` in `sculpting.py`, `ALWAYS` in `reviewing.py`. Test: `test_an_effect_is_asked_for_alone_whatever_its_words_are`.
 - **Still open:** the evidence is one flame, drawn with these words in its own description. It also got another seed, and lost "standing upright" and "at its foot", which may have asked for a floor as well. The pillar still says "at its foot". How the effects come out has to be looked at when they are drawn again. Every effect counts as out of date now, because its words have changed.
+
+### G62. A blow had one picture and the pose after it six
+
+**Status: Partly closed. The Unity reader was not run in Unity.**
+
+- **Seen:** measured on 60 figures and 3,480 sheets of a game. In an attack the blow itself was often one frame, and the pose after it was held for five or six frames that were alike. A fall stood for four frames, dropped in one and lay for five. Seen from behind, a weapon that goes down in front of the body was fully hidden for two to five frames of a blow, and nothing said so. Only figures with `mask` lines had a map of their parts, so for most of them it could not even be measured from the delivered files.
+- **Cause:** `times` in `spriting.py` spread the frames of a wind-up evenly over the time up to the contact, and the others evenly over the recovery. The fast part of a swing is short, so it got one picture, and a hold is long, so it got many. A reader then played all of them at one `fps`.
+- **Done:** an action that plays once has its frames where the figure moves. In Blender the surface of the figure is followed through the action, each corner counted by the surface around it, and the frames are put where it has moved equally far from each to the next. The contact frame and both ends stay. `seconds` says how long every frame is shown, the sheet keeps its length and the blow its moment, and `sprites.json` is schema 4. The Unity reader plays each frame for its time. Every sheet also says how far its frames are apart and how much of each held part every frame shows, and `faults` puts that into sentences. Code: `spread` and `Watch` in `render_program_sprites.py`, `spans`, `seconds`, `measured`, `shares` and `faults` in `spriting.py`, limits in `[sprites]`. Tests: `test_frames_go_where_the_figure_moves`, `test_every_frame_says_how_long_it_is_shown`, `test_a_sheet_says_how_far_its_frames_are_apart`, `test_what_fails_is_said_in_sentences`, `test_the_manifest_says_what_was_measured`.
+- **Checked:** on two sculpted fighters, a knight with a hammer and an ogre with a maul, rendered from the same drawings and models at the even pace and at the new one, and measured the same way both times. Over the eight directions of each sheet:
+
+  | Figure, sheet | Largest step, in usual steps | Equal frames in a row | Weapon hidden from behind |
+  | --- | --- | --- | --- |
+  | Knight, attack | 2.41 → 2.68 | 4 → 1 | frames 7 to 10 → frame 7 (0.20 → 0.17 of 0.70 s) |
+  | Knight, heavy | 3.27 → 1.53 | 3 → 1 | frames 7 to 10 → 7 and 8 (0.29 → 0.29 of 1.00 s) |
+  | Ogre, attack | 2.90 → 2.37 | 4 → 1 | never |
+  | Ogre, heavy | 3.27 → 2.35 | 3 → 2 | frames 8 to 12 → 8 and 9 (0.38 → 0.35 of 1.23 s) |
+  | Both, death | 2.17 and 2.02 → 1.25 and 1.31 | 2 → 1 | never |
+
+  The sentences under `faults` fell from 8 to 3 for the ogre and from 12 to 5 for the knight. Those that stay are the hidden weapon and shield, and one pair of frames of the ogre that are alike from one direction. Looked at as strips before and after: the ogre's maul went from overhead to the ground between two frames and now has three pictures on the way down, and the six pictures of the pose after the blow are one picture and a recovery that rises from frame to frame. Nothing slides and no frame is out of order. The largest step of an attack stays above two because the wind-up and the recovery are spread each by itself: the knight's wind-up has 5 frames for a wide motion and his recovery 9 for a small one, which the `contact` frame of the program decides. Two runs gave the same moments and the same counts of covered points. Rendered at the even pace, the new code gives the pictures of the old one.
+- **What it costs:** following the motion and asking the points took 7 and 12 seconds of the 74 to 96 and 123 to 153 seconds that Blender worked on the two, 7 to 10 in 100. The fast frames of a blow are short: 12 to 18 milliseconds each for the ogre. A screen at 60 pictures a second shows about one of them at a time, a slower one skips some.
+- **Seen on the way:** two renders of one model are not the same byte for byte, also before this change. Of the 56 sheets of the ogre, 43 differed between two runs of the old code, by at most 2 of 255 in up to 1,100 pixels. A build that renders a figure again therefore writes its sheets again.
+- **Still open:** the weapon is still hidden, since that is the arc of the blow in the program. The forge only says it. Loops keep their even pace and are measured, not changed. A held part that is skinned into the body is not asked about. The measure of a step is taken on the finished pictures, so two directions of one sheet can differ, and a part that moves inside the outline counts only by its change of shade. `ForgeSprites.cs` was changed and not compiled or run in Unity.
 
 ### G23. Two tests only passed on one machine
 

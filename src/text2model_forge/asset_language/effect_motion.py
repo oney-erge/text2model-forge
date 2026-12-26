@@ -30,7 +30,7 @@ from PIL import Image
 from ..settings import resolve_settings
 from .finishing import RIM, VISIBLE, tinted
 from .program import Finish, Life, Program
-from .spriting import CELL, pack
+from .spriting import CELL, SCHEMA, pack, seconds
 
 # A way that is the same everywhere, in degrees to the right of up.
 STRAIGHT = {"up": 0.0, "right": 90.0, "down": 180.0, "left": 270.0}
@@ -236,7 +236,7 @@ def sheet(picture: Image.Image, metres: float, life: Life, how: Finish | None, *
     image, facts = pack(frames, (frames[0].width / 2, frames[0].height / 2), (settings.get("sprites.preferred_sheet"), settings.get("sprites.largest_sheet")))
     return image, {
         "sheet": life.part, "file": f"sheets/{life.part}.png", "frames": life.frames, "fps": life.fps, "loop": life.loop,
-        "pixels_per_metre": round(pixels * larger, 3), **facts, "cells": [dict(zip(CELL, cell)) for cell in facts["cells"]],
+        "seconds": seconds(life.frames, life.fps), "pixels_per_metre": round(pixels * larger, 3), **facts, "cells": [dict(zip(CELL, cell)) for cell in facts["cells"]],
     }
 
 
@@ -256,6 +256,6 @@ def effects(program: Program, art: Path, out: Path) -> dict:
         image.save(out / facts["file"], optimize=True)
         sheets.append(facts)
     # An effect has no model. Its drawings are what its sheets were made from.
-    result = {"schema_version": 3, "asset": program.asset, "revision": program.revision, "model_sha256": drawn.hexdigest(), "status": "needs_review", "sheets": sheets}
+    result = {"schema_version": SCHEMA, "asset": program.asset, "revision": program.revision, "model_sha256": drawn.hexdigest(), "status": "needs_review", "sheets": sheets}
     (out / "sprites.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return result

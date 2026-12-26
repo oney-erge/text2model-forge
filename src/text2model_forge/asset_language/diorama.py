@@ -444,9 +444,14 @@ def _torch_arm(g, x, y, z):
 BUILDERS = {"ground": _ground, "road": _road, "border": _border, "camp": _camp}
 
 
+def _laid(program) -> set[str]:
+    """The surfaces that are painted into the ground of a set."""
+    return {"ground", "road", *(layer.part for layer in program.layers)}
+
+
 def _aside(program, piece) -> bool:
     """Whether a scan is only for the game: a sky, a land, or another surface for the ground that the game lays itself. A set has no place for them."""
-    return bool(program.model and piece.scan and not piece.solid and piece.id not in ("ground", "road"))
+    return bool(program.model and piece.scan and not piece.solid and piece.id not in _laid(program))
 
 
 def checked(program):
@@ -461,22 +466,22 @@ def checked(program):
     if root not in ("ground", "gate"):
         raise ValueError("a diorama starts from its ground, or from a gate on its own")
     placed = {p.part for p in [*program.places, *program.scatters]}
-    drawn = {p.id for p in program.parts if p.covers is not None}
+    drawn, laid = {p.id for p in program.parts if p.covers is not None}, _laid(program)
     for p in program.parts:
-        if p.scan and not (p.solid or _aside(program, p) or p.id in ("ground", "road") and p.id in drawn):
+        if p.scan and not (p.solid or _aside(program, p) or p.id in laid & drawn):
             raise ValueError(f"a set has no place for the {p.scan.use} {p.id}. With a model line it leaves for the game that lays its own ground")
         # A sculpted or scanned part may be anything. The kit's own shapes are limited to its slots.
-        known = p.id in SLOTS and p.shape in SLOTS[p.id]
+        known = p.id in SLOTS and p.shape in SLOTS[p.id] or p.id not in SLOTS and p.id in laid
         if p.kind != "static" or p.box or p.protect or not (p.solid or known or _aside(program, p)):
             raise ValueError(f"unsupported diorama part {p.id} {p.shape}")
-        if p.picture and not (p.id in ("ground", "road") and p.id in drawn):
-            raise ValueError("only the ground and the road take a picture, as a surface")
+        if p.picture and p.id not in laid & drawn:
+            raise ValueError("only the ground, the road and what a lay line puts on them take a picture, as a surface")
         if p.id in placed and not p.solid:
             raise ValueError(f"{p.id} has a fixed place in the kit; only sculpted and scanned parts can be placed")
     if "road" in parts and ("road" in drawn) != ("ground" in drawn):
         raise ValueError("paint both the ground and the road, or neither")
-    if (program.size or program.path) and "ground" not in drawn:
-        raise ValueError("only a drawn ground has a size and a path of its own. The kit's meadow is 12 by 38 metres with a straight road")
+    if (program.size or program.path or program.layers) and "ground" not in drawn:
+        raise ValueError("only a drawn ground has a size, a path and patches of its own. The kit's meadow is 12 by 38 metres with a straight road")
     if program.path and "road" not in parts:
         raise ValueError("a path needs a road to paint along it")
     if program.path:
@@ -506,7 +511,7 @@ def preview(program: Program, art=None):
         from .scenery import Road, extents, ground_picture, painted, set_piece, textured_ground
 
         sizes, road = extents(program, art), Road(half, _road_half, program.path)
-        coats = painted(program, art, lambda: ground_picture(art, parts, road, stream("ground")))
+        coats = painted(program, art, lambda: ground_picture(art, parts, road, stream("ground"), program.layers))
     generated = []
     for p in sorted(program.parts, key=lambda p: p.parent is not None):
         if _aside(program, p):

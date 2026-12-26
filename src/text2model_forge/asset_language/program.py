@@ -10,7 +10,7 @@ import hashlib
 import json
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, StrictFloat, TypeAdapter, model_serializer, model_validator
+from pydantic import Field, StrictFloat, TypeAdapter, field_validator, model_serializer, model_validator
 
 from ..articulation.behaviour import BEHAVIOUR_PART_KIND, Behaviour, behaviour_owner
 from ..articulation.contracts import AuthoredAction, MotionPhase, MotionProgram, Part, PhaseIntent
@@ -73,6 +73,9 @@ class Sculpt(StrictModel):
         None, description="Metres from its front to where it is cut off. A drawing from the front does not say how far a building goes back")
     back: Looks | None = Field(
         None, description="What held equipment looks like from behind, if that is not its front again")
+    way: Literal["drawn"] | None = Field(
+        None, description="drawn: held equipment stays the way up it was drawn. If omitted, the heavy end of a sword, an axe or a club goes up, "
+                          "or the end that is far from a crossguard. A candlestick has a heavy foot and shears have a heavy grip")
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
@@ -465,6 +468,18 @@ class Scatter(StrictModel):
     scale: Annotated[StrictFloat, Field(ge=0.05, le=20, allow_inf_nan=False)] = 1.0
 
 
+class Layer(StrictModel):
+    """Another surface on the ground of a drawn set, over the road where it lies on it: a pool, ash, a floor of planks."""
+
+    part: Id
+    x: Scalar
+    z: Scalar
+    width: Annotated[StrictFloat, Field(ge=0.1, le=400, allow_inf_nan=False)]
+    length: Annotated[StrictFloat, Field(ge=0.1, le=400, allow_inf_nan=False)]
+    turn: Scalar = 0.0
+    edge: Literal["ragged", "straight"] = Field("ragged", description="ragged: a pool with a shore. straight: something laid by hands, with four corners")
+
+
 class Extent(StrictModel):
     """How much ground a drawn set has, in metres. The road of the kit runs along its length."""
 
@@ -482,12 +497,20 @@ class Course(StrictModel):
 
     width: Annotated[StrictFloat, Field(ge=0.2, le=100, allow_inf_nan=False)]
     points: list[Spot] = Field(min_length=2, max_length=32)
+    edge: Literal["straight"] | None = Field(None, description="straight: laid stone that ends in a line. Grass creeps over the edge of any other road")
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        return {name: value for name, value in handler(self).items() if value is not None}
 
     @model_validator(mode="after")
     def goes_on(self) -> Self:
         if any(a == b for a, b in zip(self.points, self.points[1:])):
             raise ValueError("two points of a path that follow each other are the same")
         return self
+
+
+FACING = {"south": 0, "southeast": 45, "east": 90, "northeast": 135, "north": 180, "northwest": -135, "west": -90, "southwest": -45}  # degrees a figure turns
 
 
 class Camera(StrictModel):
@@ -499,8 +522,23 @@ class Camera(StrictModel):
     width: Annotated[StrictFloat, Field(gt=0, le=200, allow_inf_nan=False)] | None = None
     height: Annotated[StrictFloat, Field(gt=0, le=200, allow_inf_nan=False)] | None = None
     up: Scalar = 0.0
-    directions: Literal[1, 4, 8] = 1
+    directions: Literal[1, 4, 8] | tuple[Literal[tuple(FACING)], ...] = Field(1, description="How many sides of the figure are drawn, or the names of the ones a game shows")
     outline: Annotated[int, Field(ge=0, le=16, strict=True)] = 0
+
+    @property
+    def sides(self) -> tuple[str, ...]:
+        """The names of the sides that are drawn. A figure that faces south looks at the camera."""
+        return tuple(FACING)[::8 // self.directions] if isinstance(self.directions, int) else self.directions
+
+    @field_validator("directions")
+    @classmethod
+    def once_each(cls, named):
+        """Named sides stand in one order, so the order in which they were written changes nothing."""
+        if isinstance(named, int):
+            return named
+        if not named or len(set(named)) != len(named):
+            raise ValueError("name each direction once")
+        return tuple(side for side in FACING if side in named)
 
     @model_validator(mode="after")
     def whole_view(self) -> Self:
@@ -592,6 +630,8 @@ class Finish(StrictModel):
     round: Annotated[StrictFloat, Field(ge=0, le=0.5, allow_inf_nan=False)] = Field(0.0, description="Radius of round corners, as a share of the width")
     tint: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] | None = Field(
         None, description="Leaves the color to the game. How much of the effect is light: 1 for lightning, 0 for smoke")
+    foot: Annotated[StrictFloat, Field(ge=0, le=0.5, allow_inf_nan=False)] | None = Field(
+        None, description="Stands what is painted this share of the height above the bottom edge, for a thing that a game puts on the ground. Without it the picture keeps its place")
 
     @model_validator(mode="after")
     def whole_size(self) -> Self:
@@ -728,6 +768,7 @@ class Program(StrictModel):
     style: Looks | None = Field(None, description="Art direction shared by every sculpted part")
     setting: Looks | None = Field(None, description="Art direction of scenery and flat materials. The style if omitted")
     dress: Looks | None = Field(None, description="What every figure of one group wears, added to the words of its body")
+    called: Looks | None = Field(None, description="What the drawing of the body is told it shows. The title of the program if omitted")
     look: Literal["painted", "real"] | None = Field(None, description="What drawings are asked to be: paintings, or photographs of something real. Painted if omitted")
     model: Model | None = Field(None, description="Deliver models for a real-time engine")
     tone: Tone | None = None
@@ -754,6 +795,7 @@ class Program(StrictModel):
     path: Course | None = Field(None, description="Road of a drawn set. Straight down the middle if omitted")
     places: list[Place] = Field(default_factory=list, max_length=256)
     scatters: list[Scatter] = Field(default_factory=list, max_length=32)
+    layers: list[Layer] = Field(default_factory=list, max_length=64)
     camera: Camera | None = None
     sheets: list[Sheet] = Field(default_factory=list, max_length=32)
     frames: list[Frame] = Field(default_factory=list, max_length=64)
@@ -762,6 +804,11 @@ class Program(StrictModel):
         """How one picture is finished: its own line, or the one for all."""
         named = {f.target: f for f in self.finishes}
         return named.get(target) or named.get("all")
+
+    @property
+    def subject(self) -> str:
+        """What the image model is told the program is about. A title is written for people, and an image model reads every word of it."""
+        return self.called or self.brief
 
     def manner(self, part: Piece) -> str | None:
         """The art direction of one part. Steel and leather named for the fighters turn up as armour on the grass and straps on a gravestone."""
@@ -778,7 +825,7 @@ class Program(StrictModel):
             data.pop("anatomy", None)
         if not self.tracks:
             data.pop("tracks", None)
-        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "stands", "temper", "trail", "kit", "portrait", "size", "path", "look", "model"):
+        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "stands", "temper", "trail", "kit", "portrait", "size", "path", "look", "model", "called"):
             if getattr(self, name) is None:
                 data.pop(name, None)
         if not self.masks:
@@ -793,6 +840,8 @@ class Program(StrictModel):
             data.pop("places", None)
         if not self.scatters:
             data.pop("scatters", None)
+        if not self.layers:
+            data.pop("layers", None)
         if self.camera is None:
             data.pop("camera", None)
         if not self.sheets:
@@ -809,6 +858,9 @@ class Program(StrictModel):
         for place in [*self.places, *self.scatters]:
             if place.part not in parts or parts[place.part].kind != "static":
                 raise ValueError(f"only a static part can be placed, not {place.part}")
+        for layer in self.layers:
+            if layer.part not in parts or parts[layer.part].covers is None:
+                raise ValueError(f"only a part with a surface is laid on the ground, not {layer.part}")
         if "all" in parts:
             raise ValueError("all stands for every part, so no part can have that name")
         if len(parts) != len(self.parts) or sum(p.parent is None for p in self.parts) != 1:

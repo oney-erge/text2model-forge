@@ -7,6 +7,7 @@ direction, and one large picture shows them all."""
 import json
 import math
 import sys
+import time
 from pathlib import Path
 
 import bpy
@@ -56,6 +57,121 @@ def tip(name):
     if thing is None or thing.type != "MESH":
         return None
     return thing, max((v.co for v in thing.data.vertices), key=lambda co: co.length).copy()
+
+
+def corners(things):
+    """Every corner of these things as they stand now, in the world, one array for each."""
+    graph, found = bpy.context.evaluated_depsgraph_get(), []
+    for thing in things:
+        shape = thing.evaluated_get(graph)
+        own = np.empty(3 * len(shape.data.vertices), np.float32)
+        shape.data.vertices.foreach_get("co", own)
+        place = np.array(shape.matrix_world)
+        found.append(own.reshape(-1, 3) @ place[:3, :3].T + place[:3, 3])
+    return found
+
+
+def spread(times, spans, clock, far):
+    """Move the frames of a sheet to where the figure has moved equally far from each one to the next.
+
+    `times` are the frames at an even pace. `spans` are the stretches whose two ends stay where they are, such as the
+    wind-up of a blow from its first frame to the one on which it lands. `far` is how far the figure has moved in all
+    at each moment of `clock`. Returns the new times, and for each frame the seconds in which the figure is nearer to
+    it than to the frames beside it. A stretch in which nothing moves keeps its even pace.
+    """
+    def at(moment):
+        """How far the figure has moved by then."""
+        for i in range(1, len(clock)):
+            if clock[i] >= moment:
+                return far[i - 1] + (far[i] - far[i - 1]) * max(0.0, moment - clock[i - 1]) / (clock[i] - clock[i - 1])
+        return far[-1]
+
+    def reach(distance):
+        """The first moment at which it has moved this far."""
+        for i in range(1, len(clock)):
+            if far[i] >= distance and far[i] > far[i - 1]:
+                return clock[i - 1] + (clock[i] - clock[i - 1]) * max(0.0, distance - far[i - 1]) / (far[i] - far[i - 1])
+        return clock[-1]
+
+    moments = list(times)
+    for first, last in spans:
+        begin, end = at(times[first]), at(times[last])
+        if end > begin:
+            for i in range(first + 1, last):
+                moments[i] = reach(begin + (end - begin) * (i - first) / (last - first))
+    marks = [at(moment) for moment in moments]
+    # A picture gives way to the next one when the figure is half way between the two.
+    edges = [reach((a + b) / 2) if b > a else (now + then) / 2 for a, b, now, then in zip(marks, marks[1:], moments, moments[1:])]
+    edges = [moments[0], *edges, moments[-1]]
+    return moments, [b - a for a, b in zip(edges, edges[1:])]
+
+
+class Watch:
+    """What no picture says by itself: how far the figure moves between two moments, and how much of what it holds
+    the rest of it covers."""
+
+    def __init__(self, figure, held, count):
+        self.things = [o for o in figure.objects if o.type == "MESH"]
+
+        def part(thing):
+            """The held part a thing belongs to: itself, or what it hangs from."""
+            while thing and thing.name not in held:
+                thing = thing.parent
+            return thing.name if thing else None
+
+        owners = [part(thing) for thing in self.things]
+        # Every corner counts by the surface around it, so a fine mesh weighs no more than a coarse one of its size.
+        graph, places, areas = bpy.context.evaluated_depsgraph_get(), corners(self.things), []
+        for thing, points in zip(self.things, places):
+            shape = thing.evaluated_get(graph).data
+            shape.calc_loop_triangles()
+            ends = np.empty(3 * len(shape.loop_triangles), np.int32)
+            shape.loop_triangles.foreach_get("vertices", ends)
+            a, b, c = (points[ends[i::3]] for i in range(3))
+            size = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 6
+            areas.append(np.bincount(ends, np.repeat(size, 3), len(points)))
+        whole = sum(float(area.sum()) for area in areas) or 1.0
+        self.shares = np.concatenate(areas) / whole
+        # The points of a held part that are asked about: spread evenly over its surface.
+        self.asked = {}
+        for name in held if count else ():
+            mine = [i for i, owner in enumerate(owners) if owner == name]
+            total = np.cumsum(np.concatenate([areas[i] for i in mine])) if mine else np.zeros(0)
+            if not len(total) or total[-1] <= 0:
+                continue
+            picks = np.searchsorted(total, total[-1] * (np.arange(count) + 0.5) / count)
+            starts = np.cumsum([0] + [len(areas[i]) for i in mine])
+            points = [(self.things[mine[k]], int(pick - starts[k])) for pick in picks.tolist() for k in [int(np.searchsorted(starts, pick, "right")) - 1]]
+            self.asked[name] = points, [thing for thing, owner in zip(self.things, owners) if owner != name]
+
+    def far(self, clock):
+        """How far the surface of the figure has moved in all at each of these moments, in metres."""
+        total, before, found = 0.0, None, []
+        for moment in clock:
+            show(moment)
+            now = np.concatenate(corners(self.things))
+            if before is not None:
+                total += float(self.shares @ np.linalg.norm(now - before, axis=1))
+            found.append(total)
+            before = now
+        return found
+
+    def seen(self, towards):
+        """For each held part and each of these ways to the camera, how many of its points nothing else of the figure covers."""
+        graph, found = bpy.context.evaluated_depsgraph_get(), {}
+        for name, (points, others) in self.asked.items():
+            places = [thing.matrix_world @ thing.evaluated_get(graph).data.vertices[index].co for thing, index in points]
+            free = [[True] * len(places) for _ in towards]
+            for other in others:
+                into = other.matrix_world.inverted()
+                turn, own = into.to_3x3(), [into @ place for place in places]
+                for clear, way in zip(free, towards):
+                    ray = turn @ way
+                    for i, place in enumerate(own):
+                        if clear[i] and other.ray_cast(place, ray, depsgraph=graph)[0]:
+                            clear[i] = False
+            found[name] = [sum(clear) for clear in free]
+        return found
 
 
 class Trail:
@@ -260,6 +376,8 @@ class Stage:
             [(-math.sin(yaw), math.cos(yaw) * math.sin(tilt)) for yaw in yaws],
             [(0.0, math.cos(tilt)) for _ in yaws],
         ])
+        # The way to the camera as the figure would say it, for every direction it turns to.
+        self.towards = [Vector(np.cross(self.view[:, i, 0], self.view[:, i, 1]).tolist()) for i in range(len(yaws))]
         lamps = [Vector(lamp["towards"]).normalized() for lamp in job["light"]["suns"]]
         self.rays = [[lamp.dot(axis) for axis in (self.right, self.above, self.back)] for lamp in lamps]
         data = bpy.data.cameras.new("Sprites")
@@ -286,15 +404,7 @@ class Stage:
 
     def points(self):
         """Every corner of the figure as it stands now."""
-        graph, points = bpy.context.evaluated_depsgraph_get(), []
-        for thing in self.figure.objects:
-            if thing.type == "MESH":
-                shape = thing.evaluated_get(graph)
-                found = np.empty(3 * len(shape.data.vertices), np.float32)
-                shape.data.vertices.foreach_get("co", found)
-                place = np.array(shape.matrix_world)
-                points.append(found.reshape(-1, 3) @ place[:3, :3].T + place[:3, 3])
-        return np.concatenate(points)
+        return np.concatenate(corners([thing for thing in self.figure.objects if thing.type == "MESH"]))
 
     def cell(self, points):
         """How large the picture of one direction is, and where the feet are in it. A program that gives no size gets
@@ -379,6 +489,8 @@ def main(folder):
     trail = Trail(job["trail"], figure) if job.get("trail") else None
     marks, masks = Marks(job["masks"], figure) if job.get("masks") else None, {}
     solid = [o for o in figure.objects if o.type == "MESH"]
+    watch, lasts, seen, spent = Watch(figure, job.get("held", ()), job.get("seen_points", 0)), {}, {}, {"motion": 0.0, "seen": 0.0}
+    began = time.perf_counter()
 
     def marked(stage, point):
         return {turn: [round(v, 4) for v in place] for turn, place in zip(stage.turns, stage.seen(point).tolist())}
@@ -393,13 +505,28 @@ def main(folder):
             stages[name] = Stage({**job, **view} if view else job, figure)
         stage, moments = stages[name], frames.setdefault(sheet["name"], [])
         stage.needs = (0, 0, 0)
-        for index, time in enumerate(sheet["times"]):
+        even, between = sheet["times"], job.get("moments_between", 0)
+        if sheet.get("spans") and between:
+            # An action that plays once has its frames where the figure moves. A blow is over in a moment, and at an
+            # even pace it would get one picture while the pose after it gets many.
+            start = time.perf_counter()
+            ground.location = (0.0, sheet["start_z"], 0.0)
+            clock = [a + (b - a) * i / between for a, b in zip(even, even[1:]) for i in range(between)] + [even[-1]]
+            sheet["times"], lasts[sheet["name"]] = spread(even, sheet["spans"], clock, watch.far(clock))
+            spent["motion"] += time.perf_counter() - start
+        covered = seen.setdefault(sheet["name"], {name: {turn: [] for turn in stage.turns} for name in watch.asked})
+        for index, moment in enumerate(sheet["times"]):
             path = folder / "frames" / f"{sheet['name']}_{index:03}"
             ground.location = (0.0, 0.0, 0.0)
-            show(time)
+            show(moment)
             # Forward is -Y after import. An action on the spot keeps its own lunge and stagger.
             ground.location = (0.0, -hips().y if sheet["travel"] else sheet["start_z"], 0.0)
             pictures = [stage.shoot(path)]
+            start = time.perf_counter()
+            for name, free in watch.seen(stage.towards).items():
+                for turn, count in zip(stage.turns, free):
+                    covered[name][turn].append(count)
+            spent["seen"] += time.perf_counter() - start
             if index == sheet["contact"]:
                 # Where the arrow leaves, or the far end of the weapon when its blow lands or its spell goes out.
                 if bow and sheet["action"] == "shoot":
@@ -410,7 +537,7 @@ def main(folder):
                 marks.show(True)
                 masks.setdefault(sheet["name"], []).append(stage.shoot(path.with_name(path.name + "_mask")))
                 marks.show(False)
-            if trail and (strip := trail.strip(sheet, time)):
+            if trail and (strip := trail.strip(sheet, moment)):
                 # Pictures of their own, so the figure keeps its outline and still covers what is behind it.
                 for thing in solid:
                     thing.is_holdout = True
@@ -419,8 +546,11 @@ def main(folder):
                     thing.is_holdout = False
                 bpy.data.objects.remove(strip, do_unlink=True)
             moments.append(pictures)
-    (folder / "rendered.json").write_text(
-        json.dumps({"blender": bpy.app.version_string, "frames": frames, "masks": masks, "launch_m": launch, "tip_m": tips}), encoding="utf-8")
+    spent = {key: round(seconds, 2) for key, seconds in {**spent, "whole": time.perf_counter() - began}.items()}
+    (folder / "rendered.json").write_text(json.dumps({
+        "blender": bpy.app.version_string, "frames": frames, "masks": masks, "launch_m": launch, "tip_m": tips,
+        "lasts": lasts, "seen": seen, "seen_points": job.get("seen_points", 0), "spent_s": spent,
+    }), encoding="utf-8")
 
 
 main(Path(sys.argv[sys.argv.index("--") + 1]))

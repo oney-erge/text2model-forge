@@ -24,6 +24,7 @@ from .program import (
     Finish,
     Frame,
     Glow,
+    Layer,
     Life,
     Light,
     MOTIONS,
@@ -80,14 +81,14 @@ def _options(tokens, allowed):
     values = dict(zip(tokens[::2], tokens[1::2]))
     if extra := set(values) - set(allowed):
         raise ValueError(f"unknown option {', '.join(sorted(extra))}; use {', '.join(allowed)}")
-    return {k: int(v) if k in ("seed", "directions", "outline", "piece", "squares", "levels", "texture") else v if k in ("figure", "dress", "view", "back", "on") else float(v) for k, v in values.items()}
+    return {k: int(v) if k in ("seed", "outline", "piece", "squares", "levels", "texture") else v if k in ("figure", "dress", "view", "back", "on", "way", "directions") else float(v) for k, v in values.items()}
 
 
 def _sculpt(tokens) -> tuple[str, Sculpt]:
     if len(tokens) < 3:
-        raise ValueError('expected sculpt PART METRES "LOOKS" [seed N] [grip FRACTION] [roll DEGREES] [deep METRES] [back "LOOKS"]')
+        raise ValueError('expected sculpt PART METRES "LOOKS" [seed N] [grip FRACTION] [roll DEGREES] [deep METRES] [back "LOOKS"] [way drawn]')
     part, size, looks, *options = tokens
-    return part, Sculpt(looks=looks, size=float(size), **_options(options, ("seed", "grip", "roll", "deep", "back")))
+    return part, Sculpt(looks=looks, size=float(size), **_options(options, ("seed", "grip", "roll", "deep", "back", "way")))
 
 
 def _base(tokens) -> tuple[str, Base]:
@@ -141,8 +142,16 @@ def _place(tokens) -> Place:
     return Place(part=part, **dict(zip(("x", "z", "turn", "scale"), map(float, values))))
 
 
+def _lay(tokens) -> Layer:
+    part, *values = tokens
+    edge = {"edge": values.pop()} if values and values[-1] == "straight" else {}
+    if not 4 <= len(values) <= 5:
+        raise ValueError("expected lay PART X Z WIDTH LENGTH [TURN] [straight]")
+    return Layer(part=part, **dict(zip(("x", "z", "width", "length", "turn"), map(float, values))), **edge)
+
+
 def _camera(tokens) -> Camera:
-    usage = "expected camera ELEVATION PIXELS_PER_METRE [WIDTH HEIGHT [up METRES]] [directions 1|4|8] [outline PIXELS]"
+    usage = "expected camera ELEVATION PIXELS_PER_METRE [WIDTH HEIGHT [up METRES]] [directions 1|4|8|NAME,NAME...] [outline PIXELS]"
     if len(tokens) < 2:
         raise ValueError(usage)
     elevation, pixels, *options = tokens
@@ -151,7 +160,10 @@ def _camera(tokens) -> Camera:
         if len(options) < 2:
             raise ValueError(usage)
         view = {"width": float(options[0]), "height": float(options[1])}
-    return Camera(elevation=float(elevation), pixels=int(pixels), **view, **_options(options[len(view):], ("up", "directions", "outline")))
+    told = _options(options[len(view):], ("up", "directions", "outline"))
+    if "directions" in told:
+        told["directions"] = int(told["directions"]) if told["directions"].isdigit() else tuple(told["directions"].split(","))
+    return Camera(elevation=float(elevation), pixels=int(pixels), **view, **told)
 
 
 def _named(tokens, names, usage) -> dict[str, float]:
@@ -212,7 +224,7 @@ def _mask(tokens, before: Mask | None = None) -> Mask:
 
 
 def _finish(tokens) -> Finish:
-    usage = "expected finish PART|still|all [WIDTH HEIGHT] [outline PIXELS] [shadow DARKNESS] [round FRACTION] [tint LIGHT]"
+    usage = "expected finish PART|still|all [WIDTH HEIGHT] [outline PIXELS] [shadow DARKNESS] [round FRACTION] [tint LIGHT] [foot SHARE]"
     if not tokens:
         raise ValueError(usage)
     target, *options = tokens
@@ -221,7 +233,7 @@ def _finish(tokens) -> Finish:
         if len(options) < 2:
             raise ValueError(usage)
         size = {"width": int(options[0]), "height": int(options[1])}
-    return Finish(target=target, **size, **_options(options[len(size):], ("outline", "shadow", "round", "tint")))
+    return Finish(target=target, **size, **_options(options[len(size):], ("outline", "shadow", "round", "tint", "foot")))
 
 
 def _life(tokens) -> Life:
@@ -249,10 +261,12 @@ def _size(tokens) -> Extent:
 
 
 def _path(tokens) -> Course:
+    straight = tokens[-1:] == ["straight"]
+    tokens = tokens[: len(tokens) - straight]
     if len(tokens) < 5 or not len(tokens) % 2:
-        raise ValueError("expected path WIDTH X Z X Z ...")
+        raise ValueError("expected path WIDTH X Z X Z ... [straight]")
     width, *spots = map(float, tokens)
-    return Course(width=width, points=[{"x": x, "z": z} for x, z in zip(spots[::2], spots[1::2])])
+    return Course(width=width, points=[{"x": x, "z": z} for x, z in zip(spots[::2], spots[1::2])], edge="straight" if straight else None)
 
 
 def _portrait(tokens) -> int:
@@ -277,7 +291,7 @@ def _stands(tokens) -> int | None:
 
 
 SHARED = {"tone": _tone, "light": _light, "glow": _glow, "temper": _temper, "stands": _stands, "trail": _trail, "portrait": _portrait, "size": _size, "path": _path, "model": _model}
-ONCE = {"style", "setting", "dress", "stance", "kit", "look", *SHARED}  # said once in a program
+ONCE = {"style", "setting", "dress", "called", "stance", "kit", "look", *SHARED}  # said once in a program
 OWN = ONCE | {"camera"}  # and what a program says itself wins over a line it includes
 
 
@@ -381,6 +395,7 @@ def parse(text: str) -> Program:
     tracks = []
     places = []
     scatters = []
+    layers = []
     camera = None
     sheets = []
     masks = {}
@@ -447,6 +462,8 @@ def parse(text: str) -> Program:
                 places.append(_place(args))
             elif op == "scatter":
                 scatters.append(_scatter(args))
+            elif op == "lay":
+                layers.append(_lay(args))
             elif op == "camera" and camera is None:
                 camera = _camera(args)
             elif op == "sheet":
@@ -553,6 +570,7 @@ def parse(text: str) -> Program:
         lives=[life.model_dump() for life in lives],
         places=places,
         scatters=scatters,
+        layers=layers,
         camera=camera,
         sheets=sheets,
         motion=WeaponMotion(part=motion[0], profile=motion[1], beats=beats) if motion else None,
@@ -574,12 +592,12 @@ def _resolved(line: str, folder: Path) -> str:
     if piece.base:
         raise ValueError(f"the {part} of {name} has a base of its own. Name the program that base comes from")
     # The prompt of a body also names the figure and what its group wears.
-    whose = {"figure": program.brief, "dress": program.dress} if piece.kind == "skin" else {}
+    whose = {"figure": program.subject, "dress": program.dress} if piece.kind == "skin" else {}
     return shlex.join(["base", part, words.looks, "seed", str(words.seed), *tokens[4:], *(w for pair in whose.items() if pair[1] for w in pair)])
 
 
 # What two lines have to share before one of them replaces the other. Of most kinds it is the first name.
-SAME = {"landmark": 2, "beat": 2, "track": 3, "strew": 2} | dict.fromkeys((*OWN, "like"), 0) | dict.fromkeys(("must", "mask", "place", "scatter"), 99)
+SAME = {"landmark": 2, "beat": 2, "track": 3, "strew": 2} | dict.fromkeys((*OWN, "like"), 0) | dict.fromkeys(("must", "mask", "place", "scatter", "lay"), 99)
 
 
 def _blocks(rows: list[str]) -> dict[tuple[str, ...], list[str]]:
@@ -596,7 +614,7 @@ def _blocks(rows: list[str]) -> dict[tuple[str, ...], list[str]]:
     return blocks
 
 
-def _like(rows: list[str], folder: Path) -> list[str]:
+def _like(rows: list[str], folder: Path, left_out: set[str]) -> list[str]:
     """Fill in what `like "FILE" [keep FRACTION]` leaves out, from the program it names.
 
     A part with new words is drawn again, and that starts from the drawing it had. What was said about the old drawing goes with it.
@@ -616,7 +634,7 @@ def _like(rows: list[str], folder: Path) -> list[str]:
     out = [row for block in asset for row in block]
     for about, block in theirs.items():
         part = about[1] if len(about) > 1 else None
-        if about[0] == "asset" or (part in drawn and about[0] in ("base", "must", "landmark")):
+        if about[0] == "asset" or about[0] in left_out or (part in drawn and about[0] in ("base", "must", "landmark")):
             continue
         # Something real takes the place of what was drawn, and the other way round.
         if (part in scanned and about[0] in ("sculpt", "picture", "base", "must", "landmark")) or (part in drawn and about[0] in ("scan", "strew")):
@@ -630,11 +648,14 @@ def _like(rows: list[str], folder: Path) -> list[str]:
 def _included(text: str, folder: Path) -> str:
     """Put the lines of `include "FILE"` in place, so a set of programs can share them. The program itself keeps no trace of it.
 
-    What a program says about itself wins over what its set shares.
+    What a program says about itself wins over what its set shares, and `without NAME ...` leaves a shared line out.
     """
-    rows, own = [], {line.split(None, 1)[0] for line in text.splitlines() if line.strip()} & OWN
+    left_out = _left_out(text)
+    rows, own = [], ({line.split(None, 1)[0] for line in text.splitlines() if line.strip()} & OWN) | left_out
     finished = {tuple(line.split()[:2]) for line in text.splitlines() if line.split(None, 1)[:1] in (["finish"], ["life"])}
     for n, line in enumerate(text.splitlines(), 1):
+        if line.split(None, 1)[:1] == ["without"]:
+            continue
         if line.split(None, 1)[:1] != ["include"]:
             rows.append(_resolved(line, folder))
             continue
@@ -646,7 +667,17 @@ def _included(text: str, folder: Path) -> str:
         if any(row.split(None, 1)[:1] in (["include"], ["asset"]) for row in shared.splitlines()):
             raise ValueError(f"line {n}: {names[0]} holds shared lines only, no asset or include line")
         rows.extend(_resolved(row, source.parent) for row in shared.splitlines() if (row.split(None, 1) or [""])[0] not in own and tuple(row.split()[:2]) not in finished)
-    return "\n".join(_like(rows, folder))
+    return "\n".join(_like(rows, folder, left_out))
+
+
+def _left_out(text: str) -> set[str]:
+    """What `without NAME ...` leaves out of the lines that this program shares or takes from another."""
+    names = [name for line in text.splitlines() if line.split(None, 1)[:1] == ["without"] for name in shlex.split(line)[1:]]
+    if wrong := sorted(set(names) - OWN):
+        raise ValueError(f"without leaves out what a set shares: {', '.join(sorted(OWN))}. It does not know {', '.join(wrong)}")
+    if said := sorted(set(names) & {line.split(None, 1)[0] for line in text.splitlines() if line.strip()}):
+        raise ValueError(f"the program says {', '.join(said)} itself and leaves it out; take one of the two lines away")
+    return set(names)
 
 
 def read(path: Path) -> Program:
@@ -675,7 +706,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     rows = [line("asset", program.version, program.asset, program.brief)]
     if program.reference_sha256:
         rows.append(line("reference", program.reference_sha256))
-    for name in ("kit", "look", "style", "setting", "dress", "stance", "portrait"):
+    for name in ("kit", "look", "style", "setting", "dress", "called", "stance", "portrait"):
         if value := getattr(program, name):
             rows.append(line(name, value))
     if m := program.model:
@@ -700,7 +731,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         if part.box:
             rows.append(line("box", part.id, *part.box.pivot, *part.box.centre, *part.box.size))
         if s := part.sculpt:
-            rows.append(line("sculpt", part.id, s.size, s.looks, "seed", s.seed, "grip", s.grip, "roll", s.roll, *(("deep", s.deep) if s.deep else ()), *(("back", s.back) if s.back else ())))
+            rows.append(line("sculpt", part.id, s.size, s.looks, "seed", s.seed, "grip", s.grip, "roll", s.roll, *(("deep", s.deep) if s.deep else ()), *(("back", s.back) if s.back else ()), *(("way", s.way) if s.way else ())))
             rows.extend(line("landmark", part.id, name, *at) for name, at in part.landmarks.items())
         if s := part.picture:
             rows.append(line("picture", part.id, s.use, s.size, s.looks, "seed", s.seed, *(w for name in ("turn", "view") if getattr(s, name) is not None for w in (name, getattr(s, name)))))
@@ -713,16 +744,17 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     if program.size:
         rows.append(line("size", program.size.width, program.size.length))
     if program.path:
-        rows.append(line("path", program.path.width, *(v for spot in program.path.points for v in (spot.x, spot.z))))
+        rows.append(line("path", program.path.width, *(v for spot in program.path.points for v in (spot.x, spot.z)), *((program.path.edge,) if program.path.edge else ())))
     rows.extend(line("place", p.part, p.x, p.z, p.turn, p.scale) for p in program.places)
     rows.extend(line("scatter", p.part, p.count, p.near, p.far, p.scale) for p in program.scatters)
+    rows.extend(line("lay", p.part, p.x, p.z, p.width, p.length, p.turn, *(("straight",) if p.edge == "straight" else ())) for p in program.layers)
     if program.anatomy:
         rows.extend(program.anatomy.lines())
     for f in program.frames:
         rest = [(k, getattr(f, k)) for k in ("paint", "metal", "light", "cut", "round", "rivet", "bulge", "alpha")]
         rows.append(line("frame", f.id, f.width, f.height, f.border, "rim", f.rim, f.edge, "face", f.face, *(v for k, w in rest if w is not None for v in (k, w))))
     for f in program.finishes:
-        rows.append(line("finish", f.target, *((f.width, f.height) if f.width else ()), "outline", f.outline, "shadow", f.shadow, "round", f.round, *(("tint", f.tint) if f.tint is not None else ())))
+        rows.append(line("finish", f.target, *((f.width, f.height) if f.width else ()), "outline", f.outline, "shadow", f.shadow, "round", f.round, *(("tint", f.tint) if f.tint is not None else ()), *(("foot", f.foot) if f.foot is not None else ())))
     for life in program.lives:
         rows.append(line("life", life.part, life.seconds, life.fps, *(["loop"] if life.loop else []), *(v for m in life.motions for v in m.model_dump().values())))
     rows.extend(row for a in program.attacks for row in attack_lines(a))
@@ -749,7 +781,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     rows.extend(track.line() for track in program.tracks)
 
     def seen(c):
-        return c.elevation, c.pixels, *([c.width, c.height, "up", c.up] if c.width else []), "directions", c.directions, "outline", c.outline
+        return c.elevation, c.pixels, *([c.width, c.height, "up", c.up] if c.width else []), "directions", c.directions if isinstance(c.directions, int) else ",".join(c.directions), "outline", c.outline
 
     if program.camera:
         rows.append(line("camera", *seen(program.camera)))

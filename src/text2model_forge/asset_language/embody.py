@@ -17,7 +17,7 @@ from PIL import Image
 
 from ..articulation.motion import dense_to_sparse
 from ..articulation.skeletons import fit_template, template
-from ..articulation.volume_weights import voxelize
+from ..articulation.volume_weights import _sample_surface, voxelize
 from ..hashing import sha256_file, sha256_json
 from . import biped, combat, folk
 from .armour import STEEL
@@ -42,6 +42,7 @@ GRIP = combat._r(np.pi / 2 - 0.35, 0)  # the hand's frame in the forearm's: a ha
 PALM = 0.055  # from the wrist to the middle of the fist, as a share of the height
 MOUNT = 1.06  # slope of a shield against the forearm that carries it
 BEND, TWIST = np.radians(45), np.radians(55)  # how far a fist follows its weapon
+FIST = 0.035  # how far a closed fist reaches around its middle, as a share of the height
 
 
 @dataclass(frozen=True)
@@ -261,11 +262,25 @@ def _shoulder(grid, axis, height, armpit, line):
     return float(max(0.09 * height, min(out, line(up)))), up
 
 
-def measure(vertices, faces, height: float, hints: dict[str, tuple] | None = None):
+def _fist(grid, axis, height, shoulder, wrist, s):
+    """How much of the place where the fist of one side should be is filled, from 0 to 1."""
+    solid, origin, size = grid["solid"], grid["origin"], grid["size"]
+    top, end = (np.array([axis + s * x, y, z]) for x, y, z in (shoulder, wrist))
+    centre, reach = end + 0.02 * height * (end - top) / np.linalg.norm(end - top), FIST * height
+    at = np.floor((centre - origin) / size).astype(int)
+    span = np.arange(-int(np.ceil(reach / size)) - 1, int(np.ceil(reach / size)) + 2)
+    cells = at + np.stack(np.meshgrid(span, span, span, indexing="ij"), axis=-1).reshape(-1, 3)
+    cells = cells[np.linalg.norm(origin + (cells + 0.5) * size - centre, axis=1) < reach]
+    held = ((cells >= 0) & (cells < solid.shape)).all(axis=1)
+    return float(solid[tuple(cells[held].T)].sum() / len(cells))
+
+
+def measure(vertices, faces, height: float, hints: dict[str, tuple] | None = None, held: bool = False):
     """Stand the body on the floor at the given height and find its joints from its cross-sections.
 
     An A-pose keeps each arm clear of the trunk below the armpit. That separation, not a detector
-    trained on people, locates the hands and shoulders, so it also reads goblins and ogres.
+    trained on people, locates the hands and shoulders, so it also reads goblins and ogres. A body that is to hold
+    something (`held`) is refused when its hands are not where the arms should end.
     """
     v = vertices - vertices.min(axis=0)
     v = v * (height / v[:, 1].max())
@@ -346,6 +361,12 @@ def measure(vertices, faces, height: float, hints: dict[str, tuple] | None = Non
                   for k, (out, up, front) in hints.items()}
         found = replace(found, **scaled)
     v[:, 2] -= middle
+    # Both arms are taken to hang alike. One that is stretched out, or a scabbard taken for an arm, puts the hands into
+    # the air, and what they hold floats beside the figure. A thin arm fills half of the place, a fist nearly all of it.
+    if held:
+        lost = [side for side, s in SIDES if _fist(grid, axis, height, found.shoulder, found.wrist, s) < 0.3]
+        if lost:
+            raise ValueError(f"no hand where the {' and the '.join(lost)} arm should end; draw both arms hanging alike, with nothing beside them")
     shift = lambda p: (p[0], p[1], p[2] - middle)  # noqa: E731
     return v, replace(found, ankle=shift(found.ankle), shoulder=shift(found.shoulder), wrist=shift(found.wrist), neck=(found.neck[0], found.neck[1] - middle))
 
@@ -526,12 +547,48 @@ def painted(folder: Path, deep: float | None = None):
     return _part(folder, None, deep)
 
 
-def painted_prop(folder: Path, length: float, grip: float, roll: float, tone=None, deep: float | None = None):
-    """A painted prop with its grip at the origin and its length along +Y."""
-    vertices, _, coat = _part(folder, tone, deep)
+def beside(vertices, faces, fist: float) -> tuple[float, float] | None:
+    """How far aside, in x and z, the shaft of a thing is from a hand that closes at the origin. (0, 0) when the hand has hold of
+    it, None when nothing of the thing is at that height.
+
+    The hand closes at the middle of the outline, and that is where the shaft is only while the two sides of a thing are alike. A
+    flag tied to a pike or a lamp that came out deeper than it was drawn moves the middle away from the shaft, and the hand closed
+    on air beside it. What runs through most of the length is a shaft; a second handle or a tassel at that height is not. A thing
+    may have several, as shears have two grips, and it is enough that the hand has hold of one."""
+    from scipy.ndimage import binary_dilation, binary_fill_holes, label
+
+    cell = fist / 4
+    at = np.floor(_sample_surface(vertices, faces, cell / 2) / cell).astype(int)
+    low = at.min(axis=0) - 1
+    slices = np.zeros((at.max(axis=0) - low + 2)[[1, 0, 2]], bool)  # by height, then x and z
+    slices[tuple((at - low)[:, [1, 0, 2]].T)] = True
+    slices = np.stack([binary_fill_holes(one) for one in slices])
+    marks, count = label(slices[max(0, -4 - low[1]):max(0, 4 - low[1])].any(axis=0), np.ones((3, 3)))
+    if not count:
+        return None
+    pieces = [(slices[:, binary_dilation(marks == k)].any(axis=1).mean(), (np.argwhere(marks == k) + (low[0], low[2]) + 0.5) * cell) for k in range(1, count + 1)]
+    longest = max(run for run, _ in pieces)
+    gap, near = min(((float(np.linalg.norm(places, axis=1).min()), places) for run, places in pieces if run >= SHAFT * longest), key=lambda piece: piece[0])
+    return (0.0, 0.0) if gap <= HELD * fist else tuple(float(v) for v in near.mean(axis=0))
+
+
+SHAFT = 0.6  # what runs as far through a thing as this share of its longest piece is a shaft too
+HELD = 0.5  # how much of a fist's reach may be between its middle and what it holds
+
+
+def painted_prop(folder: Path, length: float, grip: float, roll: float, tone=None, deep: float | None = None, fist: float | None = None):
+    """A painted prop with its grip at the origin and its length along +Y. `fist` is the reach of the hand that will close there."""
+    vertices, faces, coat = _part(folder, tone, deep)
     low, high = vertices.min(axis=0), vertices.max(axis=0)
     v = (vertices - (low + high) / 2) * (length / (high[1] - low[1]))
     v[:, 1] += length * (0.5 - grip)
+    if fist:
+        aside = beside(v, faces, fist)
+        if aside is None:
+            coat = replace(coat, report={**coat.report, "held": "nothing"})
+        elif any(aside):
+            v -= (aside[0], 0.0, aside[1])
+            coat = replace(coat, report={**coat.report, "moved_into_hand_m": round(float(np.hypot(*aside)), 3)})
     return v @ combat._r(np.radians(roll), 1).T, coat
 
 
@@ -584,6 +641,17 @@ def _wrists(scene, held):
     return settle
 
 
+def clearance(arm, shield, near):
+    """How far a shield has to stand off so that it just touches the arm behind it; None when the arm is not behind it.
+    Every point of the arm is held against the inner side of the shield over that very point. The deepest point of the
+    one and the shallowest of the other lie far apart on a curved shield, and it hung a hand's breadth beside its carrier."""
+    from scipy.spatial import cKDTree
+
+    over = cKDTree(shield[:, :2]).query_ball_point(arm[:, :2], near)
+    needs = [depth - shield[found, 2].min() for depth, found in zip(arm[:, 2], over) if found]
+    return float(max(needs)) if needs else None
+
+
 def _equip(scene, joints: Joints, slot, spec, folder, forearm, program):
     """Mount one painted prop. `forearm` holds the skin of the left forearm and fist in that joint's frame."""
     reach = PALM * joints.height
@@ -595,9 +663,9 @@ def _equip(scene, joints: Joints, slot, spec, folder, forearm, program):
         # Push the shield out along its own face until its inner side clears the arm and the fist behind it.
         tilt = combat._r(MOUNT, 0)
         behind = (forearm - at) @ tilt
-        middle = np.abs(v[:, :2]) < 0.25 * np.ptp(v[:, :2], axis=0)
-        covers = (np.abs(behind[:, :2]) < 0.5 * np.ptp(v[:, :2], axis=0)).all(axis=1)
-        gap = behind[covers, 2].max() - v[middle.all(axis=1), 2].min() if covers.any() else 0.05 * joints.height
+        gap = clearance(behind, v, 0.012 * joints.height)
+        if gap is None:
+            gap = 0.05 * joints.height
         scene.node(slot, slot, parent, tuple(float(x) for x in at + tilt[:, 2] * gap))
         biped._turn(scene, slot, MOUNT, 0)
     else:
@@ -608,7 +676,7 @@ def _equip(scene, joints: Joints, slot, spec, folder, forearm, program):
         v, coat = _bow(folder, program.tone)
         biped._size(scene, "bow", spec.size / (2 * folk.BOW_TIP[0]))
     elif slot != "shield":
-        v, coat = painted_prop(folder, spec.size, spec.grip, spec.roll, program.tone, depth(spec))
+        v, coat = painted_prop(folder, spec.size, spec.grip, spec.roll, program.tone, depth(spec), FIST * joints.height)
     paint_mesh(scene, slot, v, coat, glow=program.glow)
     return {"slot": slot, "length_m": spec.size, "triangles": len(coat.faces), **coat.report}
 
@@ -668,7 +736,7 @@ def preview(program: Program, art: Path):
     body = parts["body"]
     height = body.sculpt.size
     raw, faces, own = _made(art / "body" / "mesh.glb")
-    vertices, joints = measure(raw, faces, height, body.landmarks)
+    vertices, joints = measure(raw, faces, height, body.landmarks, held=any(slot in parts for slot in PROPS))
     coat = _painted(art / "body", vertices, faces, program.tone, own=own)
     build = build_for(joints, folk.BUILDS.get(body.shape, folk.PLATE))
     if "bow" in parts:

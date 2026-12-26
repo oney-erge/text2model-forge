@@ -314,6 +314,14 @@ def test_the_motion_of_effects_resolves_in_every_profile():
         assert 0 < effects["edge"] < 0.5 and 0 < effects["eddy"] <= 1 and 0 < effects["bend"] < 1 and effects["flicker_rate"] > 0, profile
 
 
+def test_what_is_measured_on_a_sheet_resolves_in_every_profile():
+    for profile in ("simple", "advanced"):
+        sprites = resolve_settings(profile=profile).get("sprites")
+        assert sprites["moments_between"] >= 0 and sprites["seen_points"] >= 0, profile
+        # Shares of the best frame and of the usual step, and a jump is more than a usual step.
+        assert 0 < sprites["hidden"] < 1 and 0 < sprites["same"] < 1 < sprites["jump"], profile
+
+
 def test_the_repair_chooser_is_a_setting():
     for profile in ("simple", "advanced"):
         assert resolve_settings(profile=profile).get("optimizer.chooser") == "model", profile

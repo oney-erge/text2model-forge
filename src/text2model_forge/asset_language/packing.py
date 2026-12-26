@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shlex
 from functools import cache
 from pathlib import Path
@@ -279,6 +280,8 @@ def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: st
             about["reused"] = True
         manifest = json.loads((folder / "sprites.json").read_text(encoding="utf-8"))
         about["sheets_of"] = manifest.get("made_from")
+        # What was measured on the sheets and a person should look at. It is said and stops nothing.
+        about["faults"] = manifest.get("faults", [])
         if program.sheets:
             files |= {"sprites.json": manifest} | {name: (folder / name).read_bytes() for name in _sheet_files(manifest) if name}
         else:
@@ -349,8 +352,27 @@ def _deliver(root: Path, files: dict[str, bytes], before: list[str]) -> int:
     return written
 
 
-def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None, blender: Path | None = None, comfy_url: str | None = None, dry_run: bool = False) -> dict:
-    """Build a program or a pack into `out`. `work` keeps drawings, models and sheets between runs, and what was delivered."""
+def _out_seen_from(work: Path, root: Path) -> str:
+    """The way from the work folder to where its files were delivered. A work folder and its game move to another computer together."""
+    try:
+        return Path(os.path.relpath(root, work.resolve())).as_posix()
+    except ValueError:
+        # Another drive: there is no way from one to the other, and the two cannot move together.
+        return str(root)
+
+
+def _out_from(work: Path, written: str) -> Path:
+    """Where a work folder delivered to, from what it wrote down: a way from itself, or a whole path."""
+    return (work.resolve() / written).resolve()
+
+
+def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None, blender: Path | None = None, comfy_url: str | None = None, dry_run: bool = False, stop_after: str = "files") -> dict:
+    """Build a program or a pack into `out`. `work` keeps drawings, models and sheets between runs, and what was delivered.
+
+    With `stop_after` "models" only the graphics card's part is done, for all programs together. The build that comes later finds it
+    and does the rest, also while this one already works on other programs: this one writes nothing but the folders of its own.
+    "drawings" stops before the models. Both leave pages in the folder `look` of `work` that show the drawings large, and a whole
+    build leaves some with the frames that its `faults` are about."""
     pack, found, readers = members(source)
     if unknown := sorted(set(only or ()) - {member["name"] for member in found}):
         raise ValueError(f"the pack has no program {', '.join(unknown)}")
@@ -373,10 +395,21 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
         raise ValueError("\n".join(refused))
     if dry_run:
         return {"pack": pack, "status": "dry_run", "readers": readers, "members": [{"name": m["name"], "delivers": wanted[m["name"]], "to": m["to"]} for m in chosen]}
+    failed = {}
+    if stop_after != "files" or len(chosen) > 1:
+        from .sculpting import sculpt_together
+
+        failed = sculpt_together([(read(member["program"]), work / "art" / member["name"]) for member in chosen], work / "art", comfy_url=comfy_url,
+                                 stop_after="drawing" if stop_after == "drawings" else "geometry")
+    if stop_after != "files":
+        from .look_pages import drawings
+
+        shown = [(f"{member['name']}, {part.id}", work / "art" / member["name"] / part.id) for member in chosen for part in read(member["program"]).parts if part.sculpt or part.picture]
+        return {"pack": pack, "status": "drawn" if stop_after == "drawings" else "modelled", "look": drawings(shown, work / "look"), "members": [{"name": m["name"]} | ({"failed": failed[m["name"]]} if m["name"] in failed else {}) for m in chosen]}
     index = work / "pack.json"
     before = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
-    if before and (before.get("pack"), before.get("out")) != (pack, str(root)):
-        raise ValueError(f"{work} holds the work of the pack {before.get('pack')} for {before.get('out')}; use another work folder")
+    if before and (before.get("pack"), _out_from(work, before.get("out", ""))) != (pack, root):
+        raise ValueError(f"{work} holds the work of the pack {before.get('pack')} for {_out_from(work, before.get('out', ''))}; use another work folder")
     known = {member["name"]: member for member in before.get("members", [])}
     quality = resolve_settings().get("deliver.picture_quality")
     # The reader goes first: it is the one that knows the files this build is about to write.
@@ -391,7 +424,7 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
 
     def record():
         index.parent.mkdir(parents=True, exist_ok=True)
-        index.write_text(json.dumps({"schema_version": 1, "pack": pack, "out": str(root), "status": "needs_review", "readers": read_by, "members": [known[m["name"]] for m in found if m["name"] in known]}, indent=2) + "\n", encoding="utf-8")
+        index.write_text(json.dumps({"schema_version": 1, "pack": pack, "out": _out_seen_from(work, root), "status": "needs_review", "readers": read_by, "members": [known[m["name"]] for m in found if m["name"] in known]}, indent=2) + "\n", encoding="utf-8")
 
     record()
     for member in chosen:
@@ -411,6 +444,10 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
     unfinished = [folder.name for folder in figures if not (folder / "sprites.json").is_file()]
     figures = [folder for folder in figures if folder.name not in unfinished]
     odd = {"unfinished": unfinished} if unfinished else {}
+    if wrong := [work / "sprites" / m["name"] for m in built if m.get("faults") and m["name"] not in unfinished]:
+        from .look_pages import faults
+
+        odd["look"] = faults(wrong, work / "look", resolve_settings())
     if len(figures) >= 3:
         from .toning import compare
 
@@ -418,5 +455,5 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
     return {
         "pack": pack, "status": "needs_review", "index": str(index), **odd, "readers": [{key: reader[key] for key in ("engine", "to", "written")} for reader in read_by],
         "files": sum(len(m["files"]) for m in built), "written": sum(m["written"] for m in built),
-        "members": [{key: m[key] for key in ("name", "delivers", "to", "written", "seconds")} | {"files": len(m["files"])} for m in built],
+        "members": [{key: m[key] for key in ("name", "delivers", "to", "written", "seconds")} | {"files": len(m["files"])} | ({"faults": len(m["faults"])} if m.get("faults") else {}) for m in built],
     }

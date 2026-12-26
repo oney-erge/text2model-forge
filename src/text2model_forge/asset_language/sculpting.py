@@ -41,11 +41,13 @@ from ..studio_comfy import (
 from ..workers import WorkerManager
 from . import reviewing
 from .local_construction import _loopback, _NoRedirect
-from .program import Picture, Piece, Program
+from .program import FACING, Picture, Piece, Program
 from .projected_paint import FITS, look, outline_fit, plain, turned, viewpoint
 
 SIDES = 1  # raise it when the sides of a body would come out differently
-CUTTING = 10  # raise it when a drawing would be cut out differently, so kept drawings are cut again
+Task = tuple[Program, Piece, Path]  # a part to be modelled, and the folder it lies in
+CUTTING = 11  # raise it when a drawing would be cut out differently, so kept drawings are cut again
+STILL_GOOD = (10,)  # unless they were cut by one of these. A better edge is not worth another model of every figure in a finished set
 STYLE = "Hand-painted game art with large simple shapes and a strong silhouette."
 # What each kind of drawing is called, by the look of the program. A word such as "painting" beats every style line that asks for something real.
 LOOKS = {
@@ -107,7 +109,7 @@ def unarmed(program: Program) -> str:
     The name of a figure says what it carries, and an image model draws what it reads: the body of a "deserter with a
     longbow" came back with a bow leaning on it, and the finished figure had two."""
     carried = thing_nouns((part.id, part.sculpt.looks) for part in program.parts if part.sculpt and role(part) == "held")
-    brief = program.brief.strip()
+    brief = program.subject.strip()
     return without_carried(brief, carried) if names_carried(brief, carried) else brief
 
 
@@ -118,8 +120,8 @@ def prompt(program: Program, piece: Piece, key: str | None = None, views: tuple[
     if program.dress and piece.kind == "skin":
         # Said about a sword, words for cloth and leather hang rags on the blade.
         looks = f"{looks}. {program.dress.strip().rstrip('.')}"
-    # A drawing and the one it starts from need the same backdrop.
-    key = key or backdrop_for(f"{program.brief} {looks} {piece.base.looks if piece.base else ''}")
+    # A drawing and the one it starts from need the same backdrop. A picture that fills its frame has none, and neither has its base.
+    key = key if key in BACKDROPS else backdrop_for(f"{program.subject} {looks} {piece.base.looks if piece.base else ''}")
     ground = f"flat pure chroma-key {key} ({BACKDROPS[key][0]}) background, no cast shadow, no text."
     kind = role(piece)
     if kind == "body":
@@ -447,6 +449,9 @@ def fault(view: Image.Image, shape: str) -> str | None:
     """What makes a drawing useless for the slot it was drawn for, or nothing."""
     if shape in BLADES and (guard := _crossguard(_widths(view))) is not None and guard < 0.66:
         return "the crossguard is in the middle, so the blade has two ends"
+    if shape == "recurve" and view.width < 0.12 * view.height:
+        # Drawn from its edge it is a stick, and the model of a stick was a board as wide as the archer.
+        return "the bow shows no curve"
     return None
 
 
@@ -461,10 +466,10 @@ def _trim(view: Image.Image) -> Image.Image:
     return view.crop(view.getchannel("A").point(lambda a: 255 * (a >= 128)).getbbox())
 
 
-def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = "", own: bool = False, picture: Picture | None = None, stands: bool = False) -> dict:
+def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = "", own: bool = False, picture: Picture | None = None, stands: bool = False, as_drawn: bool = False) -> dict:
     """One trimmed cutout per view, and the square geometry input made from the first. `shape` is the kit's name for held equipment.
     `own` says that the subject itself has the backdrop's color. A `picture` is shown as it is cut, so it leaves its glow and its shadow behind and leans as asked.
-    A body `stands` on the ground, which is drawn under its feet."""
+    A body `stands` on the ground, which is drawn under its feet. A weapon is turned right way up unless its program says that it is `as_drawn`."""
     metrics = make_chroma_alpha(source, out / "cutout.png", key=key)
     with Image.open(out / "cutout.png") as image:
         # Bodies lose their shadow with the ground under their feet, and scenery has black twigs and arrows that a shadow looks like.
@@ -479,7 +484,8 @@ def cut(source: Path, out: Path, key: str, views: tuple[str, ...], shape: str = 
     parts = [without_dust(p) for p in parts]
     if shape == "recurve":
         parts = [without_lines(p) for p in parts]
-    parts = [upright(p, shape) for p in parts]
+    if not as_drawn:
+        parts = [upright(p, shape) for p in parts]
     if picture and picture.turn:
         parts = [_trim(p.rotate(-picture.turn, Image.Resampling.BICUBIC, expand=True, fillcolor=(255, 255, 255, 0))) for p in parts]
     for name, part in zip(views, parts):
@@ -512,6 +518,15 @@ def _receipt(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+def _made(out: Path, name: str, workflow: str) -> Path | None:
+    """Where a program of the same work folder already has this very drawing. `out` is the folder of the part that needs it."""
+    for receipt in sorted(out.parent.parent.glob(f"*/{name}/drawing.json")):
+        before = _receipt(receipt)
+        if before.get("workflow_sha256") == workflow and "refuted" not in before and (receipt.parent / "front.png").is_file():
+            return receipt.parent
+    return None
+
+
 def _from(program: Program, piece: Piece, key: str, out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> Path | None:
     """The drawing this one starts from. Programs of one set share it, so it is only made once."""
     field = "sculpt" if piece.sculpt else "picture"
@@ -520,13 +535,12 @@ def _from(program: Program, piece: Piece, key: str, out: Path, settings, *, comf
     folder = out / "base"
     # Its words say what it shows. The name of one figure of the set would make a different base for each,
     # unless the base is the body of one figure. Then it has to be asked for as it was the first time.
-    group = program.model_copy(update={"brief": piece.base.figure, "dress": piece.base.dress} if piece.base.figure else {"brief": "figure"})
+    group = program.model_copy(update={"called": None, **({"brief": piece.base.figure, "dress": piece.base.dress} if piece.base.figure else {"brief": "figure"})})
     wanted = draw(group, plain, folder, settings, comfy_url=comfy_url, dry_run=True, key=key)
     if not wanted.get("reused"):
-        made = [p for name in (piece.id, f"{piece.id}/base") for p in sorted(out.parent.parent.glob(f"*/{name}/drawing.json"))]
-        same = [p for p in made if _receipt(p).get("workflow_sha256") == wanted["workflow_sha256"]]
+        same = next(filter(None, (_made(out, name, wanted["workflow_sha256"]) for name in (piece.id, f"{piece.id}/base"))), None)
         if same and not dry_run:
-            shutil.copytree(same[0].parent, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("base", "tries", "jobs", "worker", "*.glb", "geometry.json"))
+            shutil.copytree(same, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("base", "tries", "jobs", "worker", "*.glb", "geometry.json"))
         wanted = draw(group, plain, folder, settings, comfy_url=comfy_url, dry_run=dry_run, key=key)
     return next((p for p in (folder / "raw").glob("*") if p.is_file() and sha256_file(p) == wanted.get("raw_sha256")), None)
 
@@ -554,8 +568,12 @@ def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str 
     record = {"model": catalog_model("concept-z-image-turbo").model_id, "prompt": words, "seed": seed, "backdrop": key,
               "workflow_sha256": sha256_json({k: v for k, v in graph.items() if v["class_type"] != "SaveImage"})}
     receipt = out / "drawing.json"
+    if not dry_run and _receipt(receipt).get("workflow_sha256") != record["workflow_sha256"] and (same := _made(out, piece.id, record["workflow_sha256"])):
+        # Its model and its paint come along: a fir is drawn and shaped once for all the sets it stands in.
+        shutil.copytree(same, out, dirs_exist_ok=True, ignore=shutil.ignore_patterns("base", "tries", "jobs", "worker"))
     before = _receipt(receipt)
     turn = piece.picture.turn if piece.picture else None
+    way = piece.sculpt.way if piece.sculpt else None
 
     def finish(raw: Path) -> dict:
         record.pop("fault", None)
@@ -568,18 +586,19 @@ def draw(program: Program, piece: Piece, out: Path, settings, *, comfy_url: str 
             with Image.open(raw) as image:
                 image.convert("RGB").save(out / "front.png")
         else:
-            own = names_backdrop(key, f"{program.brief} {(piece.sculpt or piece.picture).looks} {program.dress or ''}")
-            record.update(cut(raw, out, key, drawn(program, piece), piece.shape if kind in ("held", "object") else "", own, piece.picture, kind == "body"))
-            record.update(cutting=CUTTING, **({"turn": turn} if turn else {}), geometry_input_sha256=sha256_file(out / "geometry.png"))
+            own = names_backdrop(key, f"{program.subject} {(piece.sculpt or piece.picture).looks} {program.dress or ''}")
+            record.update(cut(raw, out, key, drawn(program, piece), piece.shape if kind in ("held", "object") else "", own, piece.picture, kind == "body", way == "drawn"))
+            record.update(cutting=CUTTING, **({"turn": turn} if turn else {}), **({"way": way} if way else {}), geometry_input_sha256=sha256_file(out / "geometry.png"))
         receipt.write_text(json.dumps(record, indent=2), encoding="utf-8")
         return record
 
-    if before.get("workflow_sha256") == record["workflow_sha256"] and (out / "front.png").is_file():
-        kept = [p for p in (out / "raw").glob("*") if p.is_file() and sha256_file(p) == before.get("raw_sha256")]
+    whole = (out / "front.png").is_file()
+    kept = [p for p in (out / "raw").glob("*") if p.is_file() and sha256_file(p) == before.get("raw_sha256")]
+    if before.get("workflow_sha256") == record["workflow_sha256"] and (whole or kept and not dry_run):
         if dry_run or "refuted" not in before:
-            as_cut = (before.get("cutting"), before.get("turn")) == (CUTTING, turn or None)
+            as_cut = whole and before.get("cutting") in (CUTTING, *STILL_GOOD) and (before.get("turn"), before.get("way")) == (turn or None, way)
             # A painting that fills its picture has nothing to cut. An effect has: it is taken by its light and leans as asked.
-            if dry_run or (key == "none" and kind != "effect") or as_cut or not kept:
+            if dry_run or (whole and key == "none" and kind != "effect") or as_cut or not kept:
                 return {**before, "reused": True}
             record.update({k: before[k] for k in ("seconds", "raw_sha256", "drawn_seed", "refused", "review") if k in before})
             if "fault" not in finish(kept[0]):
@@ -658,15 +677,23 @@ def model(program: Program, pieces: list[Piece], out: Path, settings, *, comfy_u
     """A model of every part, from its front drawing. One that shows something else is made again from the next seed, a few times
     at most, as a drawing is. One that shows the right thing from its edge is turned, see `_upright`. A model that was kept is
     judged as well when nobody has yet."""
-    reports, waiting = {}, pieces
+    reports, broken = _models([(program, piece, out / piece.id) for piece in pieces], out, settings, comfy_url=comfy_url, dry_run=dry_run)
+    if broken:
+        raise ValueError("; ".join(f"{folder.name}: {reason}" for folder, reason in broken.items()))
+    return {folder.name: report for folder, report in reports.items()}
+
+
+def _models(tasks: list[Task], root: Path, settings, *, comfy_url: str | None, dry_run: bool) -> tuple[dict[Path, dict], dict[Path, str]]:
+    """What `model` says, for parts of any number of programs. Returns the reports and what went wrong, by the folder of the part."""
+    reports, broken, waiting = {}, {}, tasks
     while waiting:
-        made = _model(program, waiting, out, settings, comfy_url=comfy_url, dry_run=dry_run)
-        reports |= made
+        made, failed = _model(waiting, root, settings, comfy_url=comfy_url, dry_run=dry_run)
+        reports, broken = reports | made, broken | failed
         waiting = [] if dry_run else [
-            piece for piece in waiting
-            if "outline_fit" not in made[piece.id] and _misses(program, piece, out / piece.id, settings.get("sculpt.redraws"))
+            (program, piece, folder) for program, piece, folder in waiting
+            if folder in made and "outline_fit" not in made[folder] and _misses(program, piece, folder, settings.get("sculpt.redraws"))
         ]
-    return reports
+    return reports, broken
 
 
 def _misses(program: Program, piece: Piece, out: Path, most: int) -> bool:
@@ -711,17 +738,18 @@ def _upright(path: Path, image: Image.Image) -> dict:
     return {"outline_fit": fit, "drawn_from": [turn - quarter, tilt], "turned": quarter, "mesh_sha256": sha256_file(path)}
 
 
-def _model(program: Program, pieces: list[Piece], out: Path, settings, *, comfy_url: str | None, dry_run: bool) -> dict[str, dict]:
-    """Reconstruct the front drawing of every part with the configured worker, which loads its model once for all of them."""
+def _model(tasks: list[Task], root: Path, settings, *, comfy_url: str | None, dry_run: bool) -> tuple[dict[Path, dict], dict[Path, str]]:
+    """Reconstruct the front drawing of every part with the configured worker, which loads its model once for all of them.
+    `root` holds the folders of all parts and keeps the jobs."""
     reports, jobs = {}, []
-    for piece in pieces:
-        kept = _modelled(piece, out / piece.id, settings, dry_run=dry_run)
+    for program, piece, folder in tasks:
+        kept = _modelled(piece, folder, settings, dry_run=dry_run)
         if "job" in kept:
-            jobs.append((piece, kept["job"]))
+            jobs.append((program, piece, folder, kept["job"]))
         else:
-            reports[piece.id] = kept
+            reports[folder] = kept
     if not jobs:
-        return reports
+        return reports, {}
     worker = settings.get("sculpt.geometry")
     manifest, registry = load_manifests()[worker], load_registry()
     candidate = next((c for c in registry.candidates if c.candidate_id == manifest.capability.candidate_id), None)
@@ -731,32 +759,32 @@ def _model(program: Program, pieces: list[Piece], out: Path, settings, *, comfy_
     if binding is None:
         raise ValueError(f"configure {worker} in config.local.toml, see docs/asset-language.md")
     concept = catalog_model("concept-z-image-turbo")
+    revisions = sorted({program.revision for program, *_ in jobs})
+    run = revisions[0] if len(revisions) == 1 else sha256_json(revisions)
     asked = []
-    for piece, job in jobs:
-        image, digest = out / piece.id / "geometry.png", job["digest"]
+    for program, piece, folder, job in jobs:
+        image, digest = folder / "geometry.png", job["digest"]
         source = f"drawing.{digest[:24]}"
         lineage = ArtifactLineage(artifact_id=source, artifact_sha256=digest, stage=AssetStage.concept.value,
                                   source_license_ids=[concept.license_name], source_license_status="review_required")
         record = ArtifactRecord(artifact_id=source, sha256=digest, size_bytes=image.stat().st_size, media_type="image/png",
                                 stage=AssetStage.concept, blob_path=image.name, created_at=datetime.now(timezone.utc), lineage=lineage)
         asked.append((lineage, ExternalWorkerRequest(
-            job_id=f"sculpt.{piece.id}.{job['recipe'][:12]}", run_id=f"program.{program.revision[:24]}", stage=AssetStage.geometry,
+            job_id=f"sculpt.{program.asset}.{piece.id}.{job['recipe'][:12]}", run_id=f"program.{run[:24]}", stage=AssetStage.geometry,
             operation_id="geometry.generate_from_rgba", inputs=[record], input_paths={source: str(image)},
-            output_directory=str(out / piece.id / "worker"), parameters=job["parameters"], device_policy=settings.get("studio.device_policy"),
+            output_directory=str(folder / "worker"), parameters=job["parameters"], device_policy=settings.get("studio.device_policy"),
             gpu_safety_margin_gb=settings.get("studio.gpu_safety_margin_gb"),
         )))
-    adapter = SubprocessWorkerAdapter(WorkerManager(out, allowed_roots=[out]), manifest, binding.command_prefix, environment=binding.environment)
+    adapter = SubprocessWorkerAdapter(WorkerManager(root, allowed_roots=[root]), manifest, binding.command_prefix, environment=binding.environment)
     _make_room(_loopback(comfy_url or settings.get("studio.comfy_url")), manifest, settings)
     answers = adapter.execute_all([request for _, request in asked], timeout_seconds=settings.get("sculpt.geometry_timeout_seconds"))
-    broken = []
-    for (piece, job), (lineage, _), answer in zip(jobs, asked, answers):
+    broken = {}
+    for (_, piece, folder, job), (lineage, _), answer in zip(jobs, asked, answers):
         if isinstance(answer, Exception):
-            broken.append(f"{piece.id}: {answer}")
+            broken[folder] = str(answer)
             continue
-        reports[piece.id] = _keep(piece, out / piece.id, job, answer, lineage, concept, candidate, registry)
-    if broken:
-        raise ValueError("; ".join(broken))
-    return reports
+        reports[folder] = _keep(piece, folder, job, answer, lineage, concept, candidate, registry)
+    return reports, broken
 
 
 def _asked(worker: str, kind: str, settings) -> dict:
@@ -871,8 +899,8 @@ def views(program: Program, piece: Piece, step: int) -> dict[str, tuple[int, flo
     if role(piece) != "set" or program.camera is None:
         return {}
     turns = [p.turn for p in program.places if p.part == piece.id] or [0.0]
-    around = 360 / program.camera.directions
-    seen = {round((-turn - piece.sculpt.roll + k * around) / step) * step % 360 for turn in turns for k in range(program.camera.directions)}
+    # A set that turns one way shows what a camera sees that went around it the other way.
+    seen = {round((-turn - piece.sculpt.roll - FACING[side]) / step) * step % 360 for turn in turns for side in program.camera.sides}
     return {f"above_{turn}": (turn, program.camera.elevation) for turn in sorted(seen) if turn or program.camera.elevation}
 
 
@@ -932,7 +960,7 @@ def finish(program: Program, piece: Piece, out: Path, settings, *, comfy_url: st
         # Its front must not show through on the back: no emblem, no boss. What stays is the shape in the colour of the material.
         model = *model[:2], plain(model[2])
     client = StudioComfyClient(_loopback(comfy_url or settings.get("studio.comfy_url")), timeout=15, opener=build_opener(ProxyHandler({}), _NoRedirect()))
-    own = names_backdrop(key, f"{program.brief} {piece.sculpt.looks} {program.dress or ''}")
+    own = names_backdrop(key, f"{program.subject} {piece.sculpt.looks} {program.dress or ''}")
     started, made = monotonic(), []
     for names in sheets:
         made.append(_repaint(model, {name: wanted[name] for name in names}, out, (width, height), key, own, client, settings, dict(
@@ -1053,3 +1081,32 @@ def sculpt(program: Program, out: Path, *, parts: list[str] | None = None, stop_
             report["parts"][piece.id]["geometry"] = {**report["parts"][piece.id]["geometry"], **_aim(out / piece.id, piece, program.stands if role(piece) == "body" else None)}
         report["parts"][piece.id]["sides"] = finish(program, piece, out / piece.id, settings, comfy_url=comfy_url, dry_run=dry_run)
     return report
+
+
+def sculpt_together(programs: list[tuple[Program, Path]], root: Path, *, comfy_url: str | None = None, stop_after: str = "geometry") -> dict[str, str]:
+    """What `sculpt` does, for several programs whose folders lie under `root`: all drawings, then all models, then all sides.
+    Each model loads once for all of them instead of once for every program, which on a fast card takes longer than the work itself.
+
+    A program that fails holds up no other. Returns what went wrong by the name of its folder; `sculpt` of that program alone
+    goes on where it stopped and says the same again."""
+    settings, root, failed = resolve_settings(), root.resolve(), {}
+    programs = [(program, out.resolve()) for program, out in programs if any(p.made for p in program.parts)]
+
+    def everyone(stage: str) -> None:
+        for program, out in programs:
+            if out.name not in failed:
+                try:
+                    sculpt(program, out, stop_after=stage, comfy_url=comfy_url)
+                except (ValueError, OSError, StudioComfyError) as reason:
+                    failed[out.name] = str(reason)
+
+    everyone("drawing")
+    if stop_after == "drawing":
+        return failed
+    tasks = [(program, piece, out / piece.id) for program, out in programs if out.name not in failed for piece in program.parts if piece.sculpt and not piece.scan]
+    if tasks:
+        _, broken = _models(tasks, root, settings, comfy_url=comfy_url, dry_run=False)
+        for folder, reason in broken.items():
+            failed.setdefault(folder.parent.name, f"{folder.name}: {reason}")
+    everyone("geometry")
+    return failed

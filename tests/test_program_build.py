@@ -11,9 +11,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw
-from test_program_sprites import BASE, FAKE, VIEWS
+from test_program_sprites import BASE, FAKE, RENDER, VIEWS
 
-from text2model_forge.asset_language import biped, finishing, packing, sculpting, spriting
+from text2model_forge.asset_language import biped, finishing, packing, sculpting, spriting, timing
 from text2model_forge.asset_language.syntax import expanded_source, parse, read
 from text2model_forge.cli import main
 
@@ -111,6 +111,11 @@ def test_edges_of_a_finished_picture():
     shade = np.asarray(finishing.shadowed(thing, 0.5))
     beside = np.where(np.asarray(thing)[:, :, 3] == 0, shade[:, :, 3], 0)
     assert 60 < beside[44:52].max() <= 128 and beside[:38].max() == 0 and beside[56:].max() == 0 and tuple(shade[32, 30]) == (200, 60, 40, 255)
+    # A thing on the ground is moved down to the bottom edge, or a share above it, and keeps its shape and its place across.
+    stood = finishing.finished(thing, parse(THINGS.replace("finish all 64 64 outline 2", "finish sword foot 0.25")).finish_of("sword"))
+    assert stood.getchannel("A").getbbox() == (24, 16, 40, 48)
+    low = finishing.finished(thing, parse(THINGS.replace("finish all 64 64 outline 2", "finish sword foot 0")).finish_of("sword"))
+    assert low.getchannel("A").getbbox() == (24, 32, 40, 64)
     corners = np.asarray(finishing.rounded(Image.new("RGBA", (64, 64), (9, 9, 9, 255)), 0.25))[:, :, 3]
     assert corners[0, 0] == 0 and corners[0, 32] == corners[32, 0] == corners[32, 32] == 255
     # A picture with nothing see-through in it has no alpha channel to carry around.
@@ -183,7 +188,7 @@ def test_a_strict_reader_can_load_every_manifest(tmp_path, blender):
             return all(not isinstance(v, list) and plain(v) for v in value)
         return value is not None
 
-    assert made["schema_version"] == 3 and plain(made)
+    assert made["schema_version"] == 4 and plain(made)
     assert all(set(cell) == set(spriting.CELL) for sheet in made["sheets"] for cell in sheet["cells"])
     assert "contact" not in made["sheets"][0] and {s["contact"] for s in made["sheets"] if s["sheet"] == "attack"} == {4}
 
@@ -205,6 +210,21 @@ def test_sheets_that_would_come_out_the_same_are_not_rendered_again(tmp_path, bl
     assert len(blender) == 5
     spriting.sprites(faster, *biped.preview(faster), tmp_path, blender="blender")
     assert len(blender) == 6
+
+
+def test_the_last_digits_of_another_processor_are_no_change():
+    model, _ = biped.preview(parse(BASE + VIEWS))
+    doc, binary = timing._unpack_glb(model)
+    corners = next(a for a in doc["accessors"] if a["componentType"] == 5126 and a["type"] == "VEC3")
+    at, size = doc["bufferViews"][corners["bufferView"]].get("byteOffset", 0), 12 * corners["count"]
+
+    def moved(by):
+        places = np.frombuffer(binary[at:at + size], "<f4") + np.float64(by)
+        return timing._pack_glb(doc, binary[:at] + places.astype("<f4").tobytes() + binary[at + size:])
+
+    made = spriting._made_from({"at": 0.1}, model, RENDER)
+    assert moved(2e-10) != model and spriting._made_from({"at": 0.1 + 1e-12}, moved(2e-10), RENDER) == made
+    assert spriting._made_from({"at": 0.1}, moved(1e-4), RENDER) != made and spriting._made_from({"at": 0.2}, model, RENDER) != made
 
 
 def test_a_pack_delivers_finished_pictures_and_only_what_changed(tmp_path, drawn):
@@ -288,7 +308,8 @@ def test_the_line_endings_of_a_checkout_are_no_change(tmp_path):
         (tmp_path / name / "code" / "render.py").write_bytes(text)
     unix, windows, other = (tmp_path / name for name in ("unix", "windows", "other"))
     # Git gives the same file other line endings on another machine. Neither a sheet nor a model is made again for that.
-    sheets = [spriting._made_from({"view": 1}, b"model", folder / "code" / "render.py") for folder in (unix, windows, other)]
+    model, _ = biped.preview(parse(BASE))
+    sheets = [spriting._made_from({"view": 1}, model, folder / "code" / "render.py") for folder in (unix, windows, other)]
     assert sheets[0] == sheets[1] != sheets[2]
     assert packing._folders([unix]) == packing._folders([windows]) != packing._folders([other])
 
@@ -417,6 +438,25 @@ def test_a_work_folder_belongs_to_one_pack(tmp_path, drawn):
         packing.build(pack, tmp_path / "work", tmp_path / "game", only=["nobody"], blender="blender")
     with pytest.raises(ValueError, match="use another work folder"):
         packing.build(pack, tmp_path / "work", tmp_path / "elsewhere", blender="blender")
+
+
+def test_a_work_folder_moves_with_its_game(tmp_path, drawn):
+    """Made on one computer and carried to another, where the folders lie under another path."""
+    here, there = tmp_path / "laptop", tmp_path / "desktop/for fun"
+    here.mkdir()
+    pack = _pack(here, 'deliver "things.forge" to "Art"\n', things=THINGS)
+    first = packing.build(pack, here / "work", here / "game", blender="blender")
+    assert json.loads((here / "work/pack.json").read_text(encoding="utf-8"))["out"] == "../game"
+    there.parent.mkdir(parents=True)
+    here.rename(there)
+    again = packing.build(there / pack.name, there / "work", there / "game", blender="blender")
+    assert again["files"] == first["files"] and again["written"] == 0
+    # What an older forge wrote down as a whole path is still read.
+    index = there / "work/pack.json"
+    index.write_text(json.dumps(json.loads(index.read_text(encoding="utf-8")) | {"out": str((there / "game").resolve())}), encoding="utf-8")
+    assert packing.build(there / pack.name, there / "work", there / "game", blender="blender")["written"] == 0
+    with pytest.raises(ValueError, match="use another work folder"):
+        packing.build(there / pack.name, there / "work", there / "elsewhere", blender="blender")
 
 
 def test_a_kept_effect_leans_when_its_turn_changes(tmp_path, monkeypatch):

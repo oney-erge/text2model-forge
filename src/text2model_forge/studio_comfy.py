@@ -1026,6 +1026,32 @@ def _screen_pixels(rgb: np.ndarray, key: str, tolerance: int) -> np.ndarray:
     return candidate & np.all((chroma >= lo - tolerance) & (chroma <= hi + tolerance), axis=2)
 
 
+def _shaded_side(rgb: np.ndarray, removed: np.ndarray) -> np.ndarray:
+    """What the flood took of the subject: its side in the shade. Next to a pale screen black cloth has the screen's hue, since
+    the hue of a dark pixel is mostly the light that falls on it from there.
+
+    A shadow on the screen is as dark and has to go. It fades in, and paint begins at an edge: all along its outer side a dark
+    patch of the subject has the bright screen within a few pixels, and a shadow has its own half-shade there. Of 1,175 patches in
+    the drawings of a game 513 had it along nine tenths of that side or more. What has less is left to the screen, as before."""
+    from scipy.ndimage import binary_dilation, distance_transform_edt, label
+
+    peak, rim = rgb.max(axis=2), np.zeros_like(removed)
+    rim[[0, -1]] = rim[:, [0, -1]] = True
+    if not (rim & removed).any():
+        return np.zeros_like(removed)
+    screen = np.quantile(peak[rim & removed], .01)
+    dark = removed & (peak < 0.55 * screen)
+    marks, count = label(dark, np.ones((3, 3)))
+    near = distance_transform_edt(~(removed & (peak > 0.75 * screen))) <= max(2.0, len(rgb) / 230)
+    outer = dark & binary_dilation(removed & ~dark)
+    ends = np.bincount(marks[outer], minlength=count + 1)
+    paint = np.bincount(marks[outer & near], minlength=count + 1) >= 0.9 * np.maximum(ends, 1)
+    # Less than this is the soft line between subject and screen.
+    paint &= np.bincount(marks.ravel(), minlength=count + 1) >= 2.3e-5 * marks.size
+    paint[0] = False
+    return paint[marks]
+
+
 def make_chroma_alpha(
     source: Path,
     output: Path,
@@ -1061,6 +1087,14 @@ def make_chroma_alpha(
         labels = _components(greenish)
         border = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
         removed = np.isin(labels, border[border > 0])
+        shaded = _shaded_side(rgb, removed)
+        if shaded.any():
+            removed &= ~shaded
+            # It stands in the light of the screen, which goes down to the level of the other channels.
+            lit = np.array([BACKDROPS[key][0][i:i + 2] == "ff" for i in (1, 3, 5)])
+            level = rgb[:, :, ~lit].max(axis=2, keepdims=True)
+            rgb = np.where(shaded[:, :, None] & lit, np.minimum(rgb, level), rgb).astype(np.uint8)
+            image = Image.fromarray(rgb)
 
         enclosed = _enclosed_backdrop(rgb, removed, greenish)
         alpha = Image.fromarray(np.where(removed | enclosed, 0, 255).astype(np.uint8), "L")
@@ -1088,6 +1122,7 @@ def make_chroma_alpha(
             "transparent_fraction": transparent / total,
             "opaque_fraction": opaque / total,
             "enclosed_backdrop_fraction": float(enclosed.sum()) / total,
+            "shaded_side_fraction": float(shaded.sum()) / total,
             "meaningful_alpha": transparent >= total * 0.01 and opaque >= total * 0.01,
         }
         if not metrics["meaningful_alpha"]:

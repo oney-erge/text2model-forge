@@ -269,10 +269,12 @@ def test_a_pack_delivers_an_effect_that_moves_in_the_manifest_of_a_figure(tmp_pa
             return all(not isinstance(v, list) and plain(v) for v in value)
         return value is not None
 
-    # The file a figure has, so the reader of an engine needs no second one: schema 3, cells as objects, nothing empty.
-    assert made["schema_version"] == 3 and plain(made) and (made["asset"], made["revision"], made["status"]) == ("effects", read(tmp_path / "effects.forge").revision, "needs_review")
+    # The file a figure has, so the reader of an engine needs no second one: the same schema, cells as objects, nothing empty.
+    assert made["schema_version"] == 4 and plain(made) and (made["asset"], made["revision"], made["status"]) == ("effects", read(tmp_path / "effects.forge").revision, "needs_review")
     flame, burst = made["sheets"]
     assert (flame["sheet"], flame["frames"], flame["fps"], flame["loop"]) == ("flame", 8, 8.0, True) and (burst["sheet"], burst["loop"]) == ("burst", False)
+    # An effect keeps an even pace, and says so as a figure does.
+    assert flame["seconds"] == [0.125] * 8 and all(len(sheet["seconds"]) == sheet["frames"] for sheet in made["sheets"])
     with Image.open(game / "Art/Effects" / burst["file"]) as sheet:
         assert list(sheet.size) == burst["size"] and all(cell["x"] + cell["width"] <= sheet.width and cell["y"] + cell["height"] <= sheet.height for cell in burst["cells"])
     # Every name in it is one the reader reads, and what the reader refuses a file for is all there.

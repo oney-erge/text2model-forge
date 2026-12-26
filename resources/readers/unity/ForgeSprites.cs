@@ -26,8 +26,11 @@ namespace Text2ModelForge
     /// </summary>
     public static class ForgeSprites
     {
-        /// <summary>The oldest sprites.json this reader understands.</summary>
-        public const int Schema = 3;
+        /// <summary>The sprites.json this reader was written for.</summary>
+        public const int Schema = 4;
+
+        /// <summary>The oldest one it still reads. Before 4 a sheet does not say how long its frames last, so each plays for 1 / fps.</summary>
+        public const int Oldest = 3;
 
         [Serializable]
         public sealed class Cell
@@ -58,6 +61,10 @@ namespace Text2ModelForge
             public float fps;
             public bool loop;
 
+            // How long each frame is shown. An action that plays once has its frames where the figure moves, so a blow
+            // gets several short ones. Together they take frames / fps. Empty in a file older than schema 4.
+            public float[] seconds;
+
             // The frame in which a blow lands or an arrow leaves. Negative for an action without one.
             public int contact = -1;
             public int[] size;
@@ -78,7 +85,17 @@ namespace Text2ModelForge
 
             public bool Lands => contact >= 0;
 
-            public float ContactSeconds => contact / Rate;
+            /// <summary>True when the frames of this sheet do not all last 1 / fps.</summary>
+            public bool Paced => seconds != null && frames > 0 && seconds.Length == frames
+                && seconds.All(length => length > 0f) && seconds.Any(length => Mathf.Abs(length - (1f / Rate)) > 0.0005f);
+
+            /// <summary>The moment at which a frame appears, in seconds from the start of the sheet.</summary>
+            public float StartOf(int frame)
+            {
+                return Paced ? seconds.Take(frame).Sum() : frame / Rate;
+            }
+
+            public float ContactSeconds => StartOf(contact);
         }
 
         [Serializable]
@@ -101,6 +118,10 @@ namespace Text2ModelForge
 
             // Sheets that a quick look at one action left out.
             public string[] missing;
+
+            // What the forge measured and a person should look at, in sentences: a held thing that the body hides
+            // during a blow, a jump between two frames, frames that repeat. Empty in a file older than schema 4.
+            public string[] faults;
             public Sheet[] sheets;
 
             /// <summary>The asset folder that holds sprites.json.</summary>
@@ -199,14 +220,14 @@ namespace Text2ModelForge
             var figure = JsonUtility.FromJson<Figure>(File.ReadAllText(FilePath(path)));
             // Every sheet comes from one model with a known hash, or from the drawings of the effects. A quick look at one action is no figure.
             if (figure == null
-                || figure.schema_version < Schema
+                || figure.schema_version < Oldest
                 || string.IsNullOrWhiteSpace(figure.model_sha256)
                 || figure.sheets == null
                 || figure.sheets.Length == 0
                 || (figure.missing != null && figure.missing.Length > 0))
             {
                 throw new InvalidOperationException(
-                    "Refused " + path + ": it is not a whole set of sheets from Text2Model Forge (sprites.json of schema " + Schema + " or newer). Build it again.");
+                    "Refused " + path + ": it is not a whole set of sheets from Text2Model Forge (sprites.json of schema " + Oldest + " or newer). Build it again.");
             }
 
             figure.folder = folder;
@@ -340,16 +361,21 @@ namespace Text2ModelForge
             AssetDatabase.SaveAssets();
         }
 
-        /// <summary>The clip of a state: the frames of its sheet at the speed the sheet says.</summary>
+        /// <summary>
+        /// The clip of a state: the frames of its sheet, each for the time the sheet gives it, or for 1 / fps
+        /// where it gives none.
+        /// </summary>
         public static AnimationClip Clip(State state, IReadOnlyList<Sprite> sprites)
         {
             var sheet = state.sheet;
-            var clip = new AnimationClip { name = state.name, frameRate = sheet.Rate };
             var count = Mathf.Min(sheet.frames > 0 ? sheet.frames : sprites.Count, sprites.Count);
+            // Unity shows the last picture of a clip for one frame of its rate, so that rate says how long the last one stays.
+            var paced = sheet.Paced && count == sheet.frames;
+            var clip = new AnimationClip { name = state.name, frameRate = paced ? 1f / sheet.seconds[count - 1] : sheet.Rate };
             var keys = new ObjectReferenceKeyframe[count];
             for (var index = 0; index < count; index++)
             {
-                keys[index] = new ObjectReferenceKeyframe { time = index / sheet.Rate, value = sprites[index] };
+                keys[index] = new ObjectReferenceKeyframe { time = paced ? sheet.StartOf(index) : index / sheet.Rate, value = sprites[index] };
             }
 
             AnimationUtility.SetObjectReferenceCurve(clip, EditorCurveBinding.PPtrCurve(string.Empty, typeof(SpriteRenderer), "m_Sprite"), keys);

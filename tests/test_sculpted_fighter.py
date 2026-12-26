@@ -192,6 +192,19 @@ def test_a_body_with_its_arms_down_is_refused():
         embody.measure(np.asarray(column.vertices), np.asarray(column.faces), 1.8)
 
 
+def test_a_body_whose_hands_are_not_where_it_holds_things_is_refused(art):
+    v, f = embody._load(art / "body" / "mesh.glb")
+    embody.measure(v, f, 1.8, held=True)
+    # The right arm is turned up at the shoulder, as if it pointed at somebody.
+    turned, arm = v.copy(), (v[:, 0] < -SHOULDER[0]) & (v[:, 1] > 0.6)
+    x, y, lift = v[arm, 0] + SHOULDER[0], v[arm, 1] - SHOULDER[1], -0.6
+    turned[arm, 0], turned[arm, 1] = x * np.cos(lift) - y * np.sin(lift) - SHOULDER[0], x * np.sin(lift) + y * np.cos(lift) + SHOULDER[1]
+    with pytest.raises(ValueError, match="no hand where"):
+        embody.measure(turned, f, 1.8, held=True)
+    # Without anything to hold nothing floats, so such a body is only measured.
+    embody.measure(turned, f, 1.8)
+
+
 def test_sculpted_fighter_is_one_textured_skinned_clip(art):
     data, report = embody.preview(program(("idle", "body", 1.0, None), ("swing", "weapon", 0.8, "slash"), ("stagger", "body", 1.0, None)), art)
     doc, blob = _unpack_glb(data)
@@ -281,6 +294,43 @@ def test_programs_of_one_set_share_their_style(tmp_path):
     (tmp_path / "style.forge").write_text('include "other.forge"\n', encoding="utf-8")
     with pytest.raises(ValueError, match="shared lines only"):
         read(path)
+
+
+def test_a_program_leaves_out_what_its_set_shares(tmp_path):
+    (tmp_path / "crew.forge").write_text('style "Painted"\ndress "All of it hung with wet nets"\ntrail #A050C8 seconds 0.1\n', encoding="utf-8")
+    sailor = tmp_path / "sailor.forge"
+    sailor.write_text('include "crew.forge"\n'.join(WORDS.replace('style "Plain painted shapes"\n', "|").split("|")), encoding="utf-8")
+    assert read(sailor).dress and read(sailor).trail
+    # From a file that is included, and through a program this one is like.
+    sailor.write_text(sailor.read_text(encoding="utf-8").replace("part body", "without dress\npart body", 1), encoding="utf-8")
+    dry = read(sailor)
+    assert dry.dress is None and dry.trail and dry.style == "Painted" and "without" not in expanded_source(dry)
+    captain = tmp_path / "captain.forge"
+    captain.write_text('asset 1 captain "The captain"\nlike "sailor.forge"\nwithout trail\n', encoding="utf-8")
+    assert (read(captain).dress, read(captain).trail, read(captain).style) == (None, None, "Painted")
+    for line, reason in (("without weapon", "does not know weapon"), ('without dress\ndress "Silk"', "says dress itself")):
+        captain.write_text(f'asset 1 captain "The captain"\nlike "sailor.forge"\n{line}\n', encoding="utf-8")
+        with pytest.raises(ValueError, match=reason):
+            read(captain)
+
+
+def test_a_drawing_is_told_what_it_shows_and_not_the_title_of_the_figure(tmp_path):
+    """A title tells a story, and an image model draws every word of it: a mender of nets came hung with nets."""
+    story = parse(WORDS.replace('"Young squire"', '"Mender of the green nets"'))
+    said = parse(WORDS.replace('"Young squire"', '"Mender of the green nets"').replace("part body", 'called "Old fisherman"\npart body', 1))
+    before, after = (sculpting.prompt(p, p.parts[0]) for p in (story, said))
+    assert "mender of the green nets" in before[0] and before[1] != "green"
+    assert "old fisherman" in after[0] and "nets" not in after[0]
+    # Everything else about the words stays. The backdrop follows what is drawn: nothing green is left to keep clear of.
+    assert after[0].replace("old fisherman", "squire").split("Soft even light")[0] == before[0].replace("mender of the green nets", "squire").split("Soft even light")[0]
+    assert parse(expanded_source(said)) == said and "called" not in story.model_dump()
+    # What is held never hears the title.
+    assert sculpting.prompt(story, story.parts[2])[0].split("Soft even")[0] == sculpting.prompt(said, said.parts[2])[0].split("Soft even")[0]
+    # A rank that starts from this body asks for the base in the words it was drawn with.
+    (tmp_path / "old.forge").write_text(expanded_source(said), encoding="utf-8")
+    (tmp_path / "rank.forge").write_text('asset 1 rank "The mender comes back"\nlike "old.forge"\nsculpt body 1.8 "In a blue coat"\n', encoding="utf-8")
+    rank = read(tmp_path / "rank.forge")
+    assert rank.parts[0].base.figure == "Old fisherman" and rank.called == "Old fisherman"
 
 
 def test_backdrop_seen_through_a_fist_is_painted_over():
@@ -434,6 +484,14 @@ phase aim shoot bow 1 1 "loose an arrow"
 """
 
 
+@pytest.fixture
+def tmp_path(tmp_path):
+    """The folder of one program in a work folder of its own: programs that share one help themselves to each other's pieces."""
+    folder = tmp_path / "art" / "program"
+    folder.mkdir(parents=True)
+    return folder
+
+
 class FakeComfy:
     calls: list = []
 
@@ -455,6 +513,38 @@ class FakeComfy:
         return [destination / "drawing.png"]
 
 
+def test_a_program_says_that_a_drawing_was_the_right_way_up(tmp_path, monkeypatch):
+    class Candlestick(FakeComfy):
+        def generate(self, *, workflow, destination, timeout_seconds):
+            FakeComfy.calls.append(workflow)
+            destination.mkdir(parents=True, exist_ok=True)
+            image = Image.new("RGB", (400, 900), (0, 255, 0))
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((190, 50, 210, 700), fill=(190, 60, 60))
+            draw.rectangle((80, 700, 320, 850), fill=(60, 60, 190))
+            image.save(destination / "drawing.png")
+            return [destination / "drawing.png"]
+
+    monkeypatch.setattr(sculpting, "StudioComfyClient", Candlestick)
+    FakeComfy.calls = []
+    words = WORDS.replace("hand_right sword", "hand_right maul").replace('sculpt weapon 1.2 "A sword" grip 0.15', 'sculpt weapon 1.9 "An iron candlestick" grip 0.5')
+
+    def foot(source):
+        drawing = sculpting.sculpt(parse(source), tmp_path, parts=["weapon"], stop_after="drawing")["parts"]["weapon"]["drawing"]
+        view = np.asarray(Image.open(tmp_path / "weapon" / "front.png"))[:, :, 3] >= 128
+        return drawing, "below" if view[-20:].sum() > view[:20].sum() else "above"
+
+    # The foot is the heavy end, so the forge takes it for the head of a club.
+    assert foot(words)[1] == "above"
+    kept = words.replace("grip 0.5", "grip 0.5 way drawn")
+    drawing, where = foot(kept)
+    assert where == "below" and drawing["cut_again"] and len(FakeComfy.calls) == 1
+    assert "way drawn" in expanded_source(parse(kept)) and "way" not in expanded_source(parse(words))
+    assert "cut_again" not in foot(kept)[0]
+    with pytest.raises(ValueError, match="drawn"):
+        parse(words.replace("grip 0.5", "grip 0.5 way up"))
+
+
 def test_drawings_are_reused_until_their_words_change(tmp_path, monkeypatch):
     monkeypatch.setattr(sculpting, "StudioComfyClient", FakeComfy)
     FakeComfy.calls = []
@@ -468,6 +558,13 @@ def test_drawings_are_reused_until_their_words_change(tmp_path, monkeypatch):
     monkeypatch.setattr(sculpting, "CUTTING", sculpting.CUTTING + 1)
     assert sculpting.sculpt(squire, tmp_path, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]["cut_again"]
     assert "cut_again" not in sculpting.sculpt(squire, tmp_path, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]
+    # Unless the older cut is good enough for a finished set. Without its cutout a kept drawing is cut again and not drawn.
+    monkeypatch.setattr(sculpting, "STILL_GOOD", (sculpting.CUTTING,))
+    monkeypatch.setattr(sculpting, "CUTTING", sculpting.CUTTING + 1)
+    assert "cut_again" not in sculpting.sculpt(squire, tmp_path, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]
+    (tmp_path / "body" / "front.png").unlink()
+    again = sculpting.sculpt(squire, tmp_path, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]
+    assert again["cut_again"] and again["cutting"] == sculpting.CUTTING and (tmp_path / "body" / "front.png").is_file()
     assert len(FakeComfy.calls) == 1
     # New words draw again. A dry run and a list of tries never touch the chosen picture.
     other = parse(expanded_source(squire).replace("red coat", "brown coat"))
@@ -480,6 +577,24 @@ def test_drawings_are_reused_until_their_words_change(tmp_path, monkeypatch):
         sculpting.sculpt(other, tmp_path, parts=["body"], tries=2, review=True)
     with pytest.raises(ValueError, match="no sculpt, picture or scan line for head"):
         sculpting.sculpt(squire, tmp_path, parts=["head"])
+
+
+def test_a_piece_another_program_of_the_pack_has_is_not_made_again(tmp_path, monkeypatch):
+    """Two grounds with the same fir drew and shaped it twice."""
+    monkeypatch.setattr(sculpting, "StudioComfyClient", FakeComfy)
+    FakeComfy.calls = []
+    squire = program()
+    make = lambda who, name: sculpting.sculpt(who, tmp_path / name, parts=["body"], stop_after="drawing")["parts"]["body"]["drawing"]  # noqa: E731
+    make(squire, "first")
+    (tmp_path / "first" / "body" / "mesh.glb").write_bytes(b"its model")
+    assert make(squire, "second")["reused"] and len(FakeComfy.calls) == 1
+    assert (tmp_path / "second" / "body" / "mesh.glb").read_bytes() == b"its model"
+    # Other words are another piece, and a drawing the reviewer refused is not handed on.
+    other = parse(expanded_source(squire).replace("red coat", "brown coat"))
+    assert "reused" not in make(other, "third") and len(FakeComfy.calls) == 2
+    receipt = tmp_path / "third" / "body" / "drawing.json"
+    receipt.write_text(json.dumps({**json.loads(receipt.read_text(encoding="utf-8")), "refuted": "not so"}), encoding="utf-8")
+    assert "reused" not in make(other, "fourth") and len(FakeComfy.calls) == 3
 
 
 def test_a_sword_with_two_ends_is_drawn_again(tmp_path, monkeypatch):
@@ -510,6 +625,12 @@ def test_a_sword_with_two_ends_is_drawn_again(tmp_path, monkeypatch):
     Smith.guards, FakeComfy.calls = [330], []
     (tmp_path / "weapon" / "drawing.json").unlink()
     assert "two ends" in draw()["fault"] and len(FakeComfy.calls) == 4
+
+
+def test_a_bow_that_shows_no_curve_is_refused():
+    straight, bent = (Image.new("RGBA", (wide, 1000), (90, 60, 30, 255)) for wide in (54, 175))
+    assert sculpting.fault(straight, "recurve") == "the bow shows no curve" and sculpting.fault(bent, "recurve") is None
+    assert sculpting.fault(straight, "maul") is None
 
 
 def test_a_drawing_the_reviewer_refuses_is_drawn_again(tmp_path, monkeypatch):
@@ -762,6 +883,36 @@ def test_a_crumb_that_floats_beside_a_pike_does_not_move_it(tmp_path):
     assert np.ptp(vertices, axis=0) == pytest.approx([0.08, 2, 0.04], abs=1e-6) and len(faces) == len(pike.faces) + len(langet.faces)
 
 
+def test_a_hand_closes_on_the_shaft_and_not_on_the_middle_of_the_outline(tmp_path):
+    def thing(name, *boxes):
+        parts = [trimesh.creation.box(size, trimesh.transformations.translation_matrix(at)) for size, at in boxes]
+        mesh = trimesh.util.concatenate([part.subdivide().subdivide().subdivide() for part in parts])
+        (tmp_path / name).mkdir()
+        mesh.export(tmp_path / name / "mesh.glb")
+        silhouette(mesh, STEEL).save(tmp_path / name / "front.png")
+        return tmp_path / name
+
+    shaft, fist = ((0.05, 2.0, 0.05), (0, 0, 0)), 0.063
+    at_hand = lambda v: v[np.abs(v[:, 1]) < 0.13][:, [0, 2]]  # noqa: E731
+    # A flag behind the shaft moves the middle of the outline 20 cm back, a short second handle stands beside it.
+    flag, handle = ((0.03, 0.3, 0.4), (0, 0.7, -0.2)), ((0.04, 0.3, 0.04), (-0.1, -0.4, 0))
+    pike = thing("pike", shaft, flag, handle)
+    before, _ = embody.painted_prop(pike, 2.0, 0.3, 0.0)
+    assert np.linalg.norm(at_hand(before), axis=1).min() > 0.1
+    held, coat = embody.painted_prop(pike, 2.0, 0.3, 0.0, fist=fist)
+    assert np.abs(held[held[:, 1] < -0.55][:, [0, 2]].mean(axis=0)).max() < 0.02  # the foot of the shaft is under the hand
+    assert coat.report["moved_into_hand_m"] == pytest.approx(0.2, abs=0.03)
+    # What the hand has hold of stays where it was, to the last digit, whatever hangs beside it.
+    straight = thing("straight", shaft, ((0.6, 0.2, 0.05), (0, 0.8, 0)))
+    assert np.array_equal(embody.painted_prop(straight, 2.0, 0.3, 20.0)[0], embody.painted_prop(straight, 2.0, 0.3, 20.0, fist=fist)[0])
+    # Nor does it matter that a hollow thing has nothing in its middle, or that shears have two grips.
+    shears = thing("shears", ((0.03, 2.0, 0.03), (-0.035, 0, 0)), ((0.03, 2.0, 0.03), (0.035, 0, 0)))
+    assert "moved_into_hand_m" not in embody.painted_prop(shears, 2.0, 0.3, 0.0, fist=fist)[1].report
+    # A gap where the hand should close cannot be mended by moving it aside.
+    broken = thing("broken", ((0.05, 0.8, 0.05), (0, 0.6, 0)), ((0.05, 0.8, 0.05), (0, -0.6, 0)))
+    assert embody.painted_prop(broken, 2.0, 0.5, 0.0, fist=fist)[1].report["held"] == "nothing"
+
+
 def test_a_hook_in_the_air_behind_a_shield_is_not_part_of_it(tmp_path):
     """The reconstruction left a bent rod behind a shield that no drawing shows. A strap on its back stays, and so does a stud in front of it."""
     def block(size, at):
@@ -777,6 +928,18 @@ def test_a_hook_in_the_air_behind_a_shield_is_not_part_of_it(tmp_path):
     silhouette(whole, STEEL).save(tmp_path / "front.png")
     vertices, faces = embody._load(tmp_path / "mesh.glb")
     assert (vertices[:, 2].min(), vertices[:, 2].max()) == pytest.approx((-0.05, 0.1)) and len(faces) == 3 * len(board.faces)
+
+
+def test_a_shield_hangs_on_the_arm_behind_it():
+    """On a curved shield the deepest point of the back and the fist lie far apart, and it hung a hand's breadth beside its carrier."""
+    across, along = (g.ravel() for g in np.meshgrid(np.linspace(-0.4, 0.4, 81), np.linspace(-0.4, 0.4, 81)))
+    bowl = -0.9 * (across**2 + along**2)  # the rim comes back towards the carrier
+    shield = np.column_stack([across, along, bowl])[across**2 + along**2 < 0.16]
+    arm = np.column_stack([np.linspace(-0.3, 0.02, 60), np.zeros(60), np.full(60, 0.05)])
+    gap = embody.clearance(arm, shield, 0.02)
+    room = np.array([gap + shield[np.linalg.norm(shield[:, :2] - point[:2], axis=1) < 0.02, 2].min() - point[2] for point in arm])
+    assert room.min() == pytest.approx(0) and gap < 0.05 - shield[:, 2].min()
+    assert embody.clearance(arm + (0, 2, 0), shield, 0.02) is None
 
 
 def test_dust_beside_a_lamp_does_not_widen_its_drawing():
@@ -868,16 +1031,16 @@ def test_a_model_that_shows_something_else_is_made_again(tmp_path, monkeypatch):
     Image.new("RGB", (8, 8)).save(folder / "geometry.png")
 
     def modelled(turned_until):
-        def made(program, pieces, out, settings, *, comfy_url, dry_run):
+        def made(tasks, root, settings, *, comfy_url, dry_run):
             kept = sculpting._modelled(piece, folder, settings, dry_run=False)
             if "job" not in kept:
-                return {piece.id: kept}
+                return {folder: kept}, {}
             seed = kept["job"]["parameters"]["seed"]
             asked.append(seed)
             trimesh.creation.box((0.03, 1, 0.03) if len(asked) <= turned_until else (0.6, 1, 0.03)).export(folder / "mesh.glb")
             report = {k: kept["job"][k] for k in ("worker", "recipe", "parameters", "misfits")} | {"mesh_sha256": sha256_file(folder / "mesh.glb")}
             (folder / "geometry.json").write_text(json.dumps(report), encoding="utf-8")
-            return {piece.id: report}
+            return {folder: report}, {}
         return made
 
     monkeypatch.setattr(sculpting, "_model", modelled(1))
@@ -904,6 +1067,39 @@ def test_a_model_that_shows_something_else_is_made_again(tmp_path, monkeypatch):
     model()
     assert asked == [first + 101 * step for step in range(settings.get("sculpt.redraws") + 1)]
     assert model()["weapon"]["reused"]
+
+
+def test_the_parts_of_several_programs_are_modelled_in_one_session(tmp_path, monkeypatch):
+    """Loading the shape model took 45 of the 164 seconds of a figure, once for every figure. One that fails holds up no other."""
+    sessions, stages = [], []
+
+    def drawn_or_finished(made, out, *, stop_after, comfy_url):
+        stages.append((stop_after, out.name))
+        if out.name == "undrawn":
+            raise ValueError("no drawing")
+        for piece in made.parts:
+            (out / piece.id).mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (8, 8), hash(out.name) % 0xFFFFFF).save(out / piece.id / "geometry.png")
+
+    class Session:
+        def __init__(self, manager, *_, **__):
+            assert manager.root == tmp_path.resolve() if hasattr(manager, "root") else True
+
+        def execute_all(self, requests, *, timeout_seconds):
+            sessions.append([request.job_id for request in requests])
+            assert len({request.run_id for request in requests}) == 1 and len(set(sessions[-1])) == len(requests)
+            return [ValueError("out of memory") if "broken" in request.output_directory else request for request in requests]
+
+    monkeypatch.setattr(sculpting, "sculpt", drawn_or_finished)
+    monkeypatch.setattr(sculpting, "SubprocessWorkerAdapter", Session)
+    monkeypatch.setattr(sculpting, "_make_room", lambda *_: None)
+    monkeypatch.setattr(sculpting, "worker_binding", lambda *_: type("Bound", (), {"command_prefix": [], "environment": {}}))
+    monkeypatch.setattr(sculpting, "_keep", lambda *_: {"outline_fit": 1.0})
+    failed = sculpting.sculpt_together([(program(), tmp_path / name) for name in ("knight", "undrawn", "broken", "guard")], tmp_path)
+    solid = sum(1 for piece in program().parts if piece.sculpt)
+    assert [len(session) for session in sessions] == [3 * solid]
+    assert set(failed) == {"undrawn", "broken"} and failed["undrawn"] == "no drawing" and "out of memory" in failed["broken"]
+    assert stages == [("drawing", name) for name in ("knight", "undrawn", "broken", "guard")] + [("geometry", "knight"), ("geometry", "guard")]
 
 
 def test_geometry_refuses_a_worker_that_is_not_ready(tmp_path, monkeypatch):

@@ -45,6 +45,18 @@ def shadowed(image: Image.Image, darkness: float) -> Image.Image:
     return Image.alpha_composite(shadow, image)
 
 
+def standing(image: Image.Image, above: int) -> Image.Image:
+    """A thing on the ground, moved so that the lowest thing painted is `above` pixels from the bottom edge. A game that puts
+    a picture down by its bottom edge then puts the thing down, whatever margins it was drawn with."""
+    box = image.getchannel("A").point(lambda value: 255 * (value > VISIBLE)).getbbox()
+    if not box:
+        return image
+    made = Image.new("RGBA", image.size)
+    # A thing as tall as its picture stays where its top still shows.
+    made.paste(image, (0, max(image.height - above - box[3], -box[1])))
+    return made
+
+
 def rounded(image: Image.Image, share: float) -> Image.Image:
     """Round the corners of a picture that fills its frame."""
     grow = 4
@@ -95,6 +107,9 @@ def finished(picture: Image.Image, how: Finish | None, *, effect: bool = False) 
         image = image.resize(size, Image.Resampling.LANCZOS)
     if how.round:
         image = rounded(image, how.round)
+    if how.foot is not None:
+        # The rim around it lies below its foot and has to fit on the picture too.
+        image = standing(image, how.outline + round(how.foot * image.height))
     if how.outline:
         image = outlined(image, how.outline)
     if how.shadow:

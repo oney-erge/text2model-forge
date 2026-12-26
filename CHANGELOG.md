@@ -15,8 +15,74 @@ period, minor versions may change experimental worker and UI contracts.
   The pinned TripoSG Windows environment baseline (`resources/environments/`) moves to Pillow 13.0.0 as well;
   like the rest of that stack it still needs a live qualification run before the worker is promoted.
 
+### Fixed
+
+- **A weapon floated beside a figure that stretched out an arm.** Both arms are taken to hang alike, so one that points sideways, or a
+  scabbard taken for an arm, put both hands into the air. A body that is to hold something is now refused when its hands are not
+  where its arms should end. Of 143 fighters with something in their hands this found the five whose weapons floated and no other.
+- **A candlestick was carried by its candle.** The forge turns a weapon so that its heavy end is up, and a candlestick, shears and a
+  hooked pole have their heavy end below. `sculpt ... way drawn` leaves a weapon the way up it was drawn.
+- **A shield hung beside its carrier.** It is now pushed out until its inner side touches the arm over the same spot. Before, the
+  deepest point of the shield was held against the nearest point of the fist, and on a curved shield the two lie far apart: on three
+  fighters it stood off 24 to 42 cm and now 16 to 20.
+- **A figure made on another computer counted as another figure.** Two processors differ in the last digits of a number, and that
+  alone had every sheet rendered again. Models are compared to a millionth of a metre now.
+- **A piece that nobody placed stood in the middle of the road.** A set that takes its pieces from a shared file now shows only
+  those it places or scatters. A piece on its own still stands in the middle.
+- **Dark cloth was cut away with the backdrop.** The shaded side of a dark skirt, a trunk or a hammer has nearly the hue of a pale
+  screen, and the cutter took it, so good drawings became figures in tatters. A dark patch that begins at an edge now stays, and a
+  shadow, which fades in, still goes. Of 933 drawings of a game 142 had lost more than half a part in a hundred, the worst one
+  eight. Drawings that were cut before stay as they are, so finished figures do not change. Delete `front.png` of a part to have
+  its kept drawing cut again.
+- **A hand closed on the air beside what it holds.** It closed at the middle of the outline of a weapon, and a pennant on one side
+  or a lamp that came out deeper than it was drawn moves that away from the shaft. The hand now looks for the shaft. Of 148 things
+  that the figures of a game hold, 145 keep their place and three moved into the hand, one of them by 18 centimetres.
+  A grip where nothing of the thing is gets a sentence under `faults`.
+
 ### Added
 
+- **Drawings are shown as large as judging them takes.** `program build ... --stop-after drawings` draws a whole pack and stops.
+  It leaves pages with every drawing 480 pixels high beside all the words it was asked for with, its seed and the refused seeds.
+  `--stop-after models`, `program sculpt --stop-after drawing` and `--tries` leave the same pages, and a build with `faults` leaves
+  pages with the frames that they are about.
+- **Lost pieces and single wrong frames are found.** Every sheet says for each frame how much of the figure touches the rest of it
+  nowhere (`loose`) and how much is elsewhere in this frame only (`alone`). `faults` names what is over the limits of the same
+  names in `[sprites]`. On 167 figures of a game it found a floating shield, a foot in the air and the loose tip of a staff.
+- **`called "WORDS"` says what a drawing is told it shows.** Before, that was always the title of the program, and an image model
+  reads every word of a title. `without NAME ...` leaves lines out that a program shares with its set or takes over with `like`.
+  Programs without these lines keep their revision and their drawings.
+- **A camera names the sides that a game shows**, such as `directions south,southeast,southwest`. A figure rendered from four
+  sides instead of eight took 31 seconds instead of 42 and half the space.
+- **A new measure renders nothing.** The code that makes the pixels of a sheet and the code that measures them are two files now,
+  and `measured_from` in `sprites.json` covers the second. When only a measure or a limit changed, a build measures the finished
+  sheets again. The first build after this change still renders every figure once, because older sheets do not have the two marks.
+- **A bow drawn from its edge is drawn again.** It looks like a stick, and its model was a board as wide as the archer.
+- **The programs of a pack are modelled in one session.** `program build` draws and models everything it was asked for stage by
+  stage, so each model loads once for all programs instead of once for each. `--stop-after models` does only that part, and the
+  rendering can follow while the card works on the next round. Loading alone took 45 of the 164 seconds of a figure on an RTX 5090.
+- **More than one surface on the ground.** `lay PART X Z WIDTH LENGTH [TURN] [straight]` lays a frozen pool, a field of ash or a
+  floor of planks into a drawn set, over the road where it lies on it. Without `straight` its shore is ragged.
+- **A road of laid stone.** `path ... straight` ends the road in a clean line with a dark joint. Before, every road frayed into the
+  grass, also the marble avenue of a palace. A program without the word keeps its bytes and its revision.
+- **A piece is made once for all programs of a pack.** When another program of the same work folder has a piece with the same
+  words and seed, its drawing, model and paint are copied. Thirteen sets that share twenty of their pieces need those twenty once.
+- **`placed` says what a thing is.** Every placed copy names the `shape` and the `paint` of its part, so a game knows which one
+  is a fire and what color it burns without a list of its own.
+- **No frame of a blow is too short to be seen.** Since the frames stand where the figure moves, the fast ones lasted 14 to 23
+  thousandths of a second, and a phone at 30 pictures a second left them out. `sprites.shortest` (0.034 seconds) is the least now;
+  the held poses give the time, and the blow still lands when it did.
+- **A thing stands on the bottom of its picture.** `finish ... foot SHARE` moves what is painted down (or up) until its lowest
+  point is that share of the height above the bottom edge. A game puts a picture down by its bottom edge, and a low thing drawn
+  in the middle of a square page hung above the ground.
+- **A work folder moves with its game.** `pack.json` remembers where it delivered as the way from the work folder, not as a
+  whole path. A game and its work folder that were made on one computer can be copied to another, under another path, and built
+  further there. Before, the second computer was refused with "use another work folder". What an older forge wrote down is still
+  read.
+- **Sheets are measured.** Every sheet in `sprites.json` says how far its frames are apart (`steps`, `largest_step`,
+  `equal_frames`) and, for each thing the figure holds or wears on an arm, how much of it every frame shows (`seen`), with or
+  without `mask` lines. `faults` says what a person should look at in sentences, such as "attack, north: the weapon is hidden
+  in frame 7, for 0.17 of 0.70 seconds". A build goes on and counts them, and `pack.json` keeps them. The limits are
+  `hidden`, `jump` and `same` in `[sprites]`. Measuring took 7 to 10 seconds in 100 of the time in Blender on two fighters.
 - **A body without the weapon that its name mentions.** The name of a program ("Deserter with a longbow") is part of what its body is
   drawn from. What a held part is called is now left out there, because the figure came back with two bows. Bodies whose name says
   such a word are drawn anew at their next build.
@@ -165,6 +231,15 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Changed
 
+- **A blow gets its pictures.** An action that plays once (a blow, a flinch, a fall) is no longer drawn at an even pace, where
+  a fast blow had one frame and the pose after it five or six that were alike. Its frames stand where the figure has moved
+  equally far from each to the next, the `contact` frame stays on the moment the blow lands, and the wind-up and the recovery
+  are spread each by itself. `seconds` in `sprites.json` says how long every frame is shown. The sum is `frames / fps` and the
+  contact comes after `contact / fps` as before, so `fps` still holds for a reader that ignores the field. Loops are unchanged.
+  `sprites.json` is schema 4 now. Every figure is rendered again at its next build. Drawings and models are kept.
+  `[sprites].moments_between = 0` brings the even pace back.
+- **The Unity reader plays each frame for its own time.** `ForgeSprites.cs` reads `seconds`, and `ContactSeconds` follows it.
+  A file of schema 3 is still read and plays every frame for `1 / fps`. The reader was not compiled or run in Unity here.
 - **Fighters look at their foe.** The head of an upright figure stays on the way ahead while its trunk turns and bends, as far
   as a neck goes, and only a hit, a stagger and a fall take it along. `nod` and `look` in an attack written in numbers are
   measured from the foe and no longer from the trunk: leave them out unless the figure is to look somewhere else. A strike
@@ -180,6 +255,9 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Fixed
 
+- **A picture that fills its frame can start from another one.** `base` on a `picture` of the kind scene, icon, surface or
+  effect ended every build with `program: 'none'`: the forge looked up the backdrop of the base drawing, and such a picture has
+  none. One face at three ages, or one town by day and by night, can now be three programs with one base.
 - Paint cameras were framed from the spec's size in metres while the mesh is in the generator's units, so the seat
   and feet were never painted (28% of vertices on a 0.45 m stool, failing D8).
 - Backdrop seen through the subject (between a stool's legs) stayed in the cutout and became solid walls.
