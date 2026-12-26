@@ -255,6 +255,7 @@ class People:
             raise ValueError("the net, the body and the numbers' scales do not belong together")
         self.net, self.body, self.table, self.mean, self.std = net.to(device).eval(), body, table, mean, std
         self.taught, self.device = taught or {}, device
+        self._read: dict[str, tuple[np.ndarray, int, np.ndarray]] = {}                    # a sentence's states, their count and its tokens
 
     def save(self, folder: Path) -> None:
         from safetensors.torch import save_file
@@ -295,13 +296,21 @@ class People:
         return cls(net, own, {int(token): n for token, n in known["table"].items()}, mean, std, known["taught"], device)
 
     def clips(self, prompts: list[str], seeds: list[int], **how) -> list[MotionClip]:
-        import clip
+        from .data import clip_tokens, embed_text_tokens
 
-        from .data import embed_text_tokens
-
-        states, lengths = embed_text_tokens(list(prompts), self.device)
-        tokens = clip.tokenize([prompt[:300] for prompt in prompts], truncate=True).numpy()
-        words = torch.from_numpy(numbered(states[:, :WORDS], tokens, self.table)).to(self.device)
+        new = [prompt for prompt in dict.fromkeys(prompts) if prompt not in self._read]
+        if new:                                             # a request asks one sentence eight times: CLIP is loaded and run once for it
+            states, lengths = embed_text_tokens(new, self.device)
+            for k, (prompt, tokens) in enumerate(zip(new, clip_tokens(new))):
+                self._read[prompt] = (states[k, :int(lengths[k])], int(lengths[k]), tokens)
+        longest = min(max(self._read[prompt][1] for prompt in prompts), WORDS)
+        states = np.zeros((len(prompts), longest, 512), np.float16)
+        for k, prompt in enumerate(prompts):
+            own = self._read[prompt][0][:longest]
+            states[k, :len(own)] = own
+        lengths = np.array([self._read[prompt][1] for prompt in prompts], np.int64)
+        tokens = np.stack([self._read[prompt][2] for prompt in prompts])
+        words = torch.from_numpy(numbered(states, tokens, self.table)).to(self.device)
         count = torch.from_numpy(np.minimum(lengths, WORDS)).to(self.device)
         mask = torch.arange(words.shape[1], device=self.device)[None] < count[:, None]
         made = sample(self.net, words, mask, seeds, **how).cpu().numpy() * self.std + self.mean

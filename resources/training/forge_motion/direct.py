@@ -469,7 +469,7 @@ def candidates(spec: ArticulationSpec, step: Step, *, references: dict, rng: np.
                     out += instead
                     break
             out.append(Candidate(got["clip"], {"source": "model", "seed": got.get("seed"), "sentence": sentence, "checked": bool(got.get("checked")),
-                                                "credit": "Text2Model Forge T2", **shown}, 0.1 if got.get("checked") else UNCHECKED_PENALTY))
+                                                "credit": "Forge Text to Motion", **shown}, 0.1 if got.get("checked") else UNCHECKED_PENALTY))
             break
     if not any(option.how["source"] in ("model", "recording") for option in out):
         out += from_recordings()

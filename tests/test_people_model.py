@@ -155,6 +155,30 @@ def test_a_words_number_goes_along_with_its_state():
     assert out.shape == (2, 3, 513) and out[..., -1].tolist() == [[0, 1, 0], [0, 2, 1]] and (out[..., :-1] == 1).all()
 
 
+def test_a_request_is_read_without_openais_package_and_each_sentence_once(monkeypatch):
+    """26 December: the people's model imported OpenAI's ``clip``, which is on no index. Whoever installed the release got an error for
+    the first request, and this machine, which has the package, showed nothing."""
+    transformers = pytest.importorskip("transformers")
+    from forge_motion import data as D
+
+    monkeypatch.setitem(sys.modules, "clip", None)                                           # as on a computer that never had it
+    try:
+        transformers.CLIPTokenizer.from_pretrained(D.CLIP_TRANSFORMERS, local_files_only=True)
+    except OSError:
+        pytest.skip("CLIP's tokenizer is not on this machine")
+    tokens = D.clip_tokens(["A person waves.", "&amp; so on"])
+    assert tokens.shape == (2, 77) and tokens[0, :3].tolist() == [49406, 320, 2533] and tokens[0, 5] == 49407 and not tokens[0, 6:].any()
+    assert tokens[1, 1] == D.clip_tokens(["& so on"])[0, 1]                                  # cleaned as that package cleans a text
+    read = []
+    monkeypatch.setattr(D, "embed_text_tokens", lambda texts, device="cpu": (read.append(list(texts)) or np.ones((len(texts), 6, 512), np.float16),
+                                                                               np.full(len(texts), 6)))
+    model = a_small_model()
+    made = model.clips(["A person waves."] * 2, [1, 2], steps=2)
+    again = model.clips(["A person waves.", "A person walks."], [1, 3], steps=2)
+    assert [clip.frames for clip in made + again] == [P.FRAMES] * 4 and read == [["A person waves."], ["A person walks."]]
+    assert np.array_equal(made[0].rotations, again[0].rotations)                             # the same sentence and number, the same motion
+
+
 def test_the_product_asks_the_peoples_model_for_people_and_for_nobody_else(monkeypatch):
     from forge_motion import animate as A
     from forge_motion import direct as D

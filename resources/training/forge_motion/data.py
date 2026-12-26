@@ -253,6 +253,28 @@ def _clip_states(texts: list[str], device: str, batch: int):
             yield x, end, (x[torch.arange(len(x), device=device), end] @ model.text_projection.weight.T.float())
 
 
+def clip_tokens(texts: list[str]) -> np.ndarray:
+    """CLIP's number for each word piece of each text (N, 77): the start token, the pieces, the end token, then zeros, as OpenAI's
+    ``clip.tokenize`` writes them. Without that package the same tokenizer is read through ``transformers``, as the states are.
+
+    26 December: the people's model asked for the package itself. It is on no index, so the first request of everyone who had
+    installed the release failed, and no test on this machine could see it."""
+    texts = [text[:300] for text in texts]
+    try:
+        import clip
+    except ImportError:
+        clip = None
+    if clip is not None:
+        return clip.tokenize(texts, truncate=True).numpy()
+    import html
+
+    from transformers import CLIPTokenizer
+
+    texts = [html.unescape(html.unescape(text)) for text in texts]                     # as that package cleans a text
+    coded = CLIPTokenizer.from_pretrained(CLIP_TRANSFORMERS)(texts, padding="max_length", max_length=77, truncation=True, return_tensors="np")
+    return (coded["input_ids"] * coded["attention_mask"]).astype(np.int64)
+
+
 def embed_texts(texts: list[str], device: str = "cuda", batch: int = 256) -> np.ndarray:
     """Frozen CLIP ViT-B/32 text features (512-D, L2-normalised). MIT licence."""
     import torch
