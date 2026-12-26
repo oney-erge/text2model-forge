@@ -188,7 +188,7 @@ def _project_coloured(x: np.ndarray, w: np.ndarray, pairs: np.ndarray, length: n
     return x
 
 
-def _collide(x: np.ndarray, free: np.ndarray, a: np.ndarray, b: np.ndarray, radius: np.ndarray, margin: float,
+def push_out(x: np.ndarray, free: np.ndarray, a: np.ndarray, b: np.ndarray, radius: np.ndarray, margin: float,
              allowance: np.ndarray) -> np.ndarray:
     """Push free particles out of capsules, but never past how deep they already were at rest."""
     if not len(radius) or not free.any():
@@ -314,7 +314,7 @@ def simulate_soft_bodies(bodies: list[SoftBody], world: np.ndarray, rest_world: 
                 if over.any():
                     x[over] = x[body.tether_anchor[over]] + offset[over] * (limit[over] / length[over])[:, None]
             if a is not None and body.collide:
-                x = _collide(x, free, a, b, capsules.radius[keep], body.margin, allowance)
+                x = push_out(x, free, a, b, capsules.radius[keep], body.margin, allowance)
             if projector:
                 x = projector(x, free, frame, fraction)
             return x, (x - previous) / dt * decay

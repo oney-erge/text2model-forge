@@ -1,0 +1,152 @@
+"""Long clothes of a sculpted body, on a body in a robe made of capsules."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from test_sculpted_fighter import BACK, FRONT, WORDS, Pose, person, silhouette
+
+from text2model_forge.asset_language import embody
+from text2model_forge.asset_language.syntax import expanded_source, parse
+from text2model_forge.asset_language.timing import _accessor
+
+ALONE = "\n".join(line for line in WORDS.splitlines() if "weapon" not in line and "shield" not in line) + "\n"
+MOVES = 'phase a idle body 1.0 1 "a"\nphase b run body 1.0 1 "b"\nphase c hit body 0.5 1 "c"\nphase d fall body 1.2 1 "d"\n'
+HEM = 0.36
+
+
+def robe():
+    """A shell around both legs with air between them, open below, and each hand grown together with it."""
+    turn = np.linspace(-np.pi / 2, np.pi / 2, 17)
+    shell = [((0.2 * np.cos(t), 0.93, 0.17 * np.sin(t)), (0.36 * np.cos(t), HEM, 0.25 * np.sin(t)), 0.026) for t in turn]
+    return [*shell, ((0.64, 0.8, 0), (0.24, 0.78, 0), 0.04)]
+
+
+def drawn(root, mesh):
+    (root / "body").mkdir()
+    mesh.export(root / "body" / "mesh.glb")
+    silhouette(mesh, FRONT).save(root / "body" / "front.png")
+    silhouette(mesh, BACK, -1).save(root / "body" / "back.png")
+    return root
+
+
+@pytest.fixture(scope="module")
+def art(tmp_path_factory):
+    return drawn(tmp_path_factory.mktemp("robe"), person(*robe()))
+
+
+@pytest.fixture(scope="module")
+def hung(art):
+    return embody.preview(parse(ALONE + "drape body\n" + MOVES), art)
+
+
+def skin_of(clip):
+    """Points of the figure, and for each the full row of its weights."""
+    figure = next(m for m in clip.doc["meshes"] if m["name"] == "figure")["primitives"][0]["attributes"]
+    place, weights = _accessor(clip.doc, clip.blob, figure["POSITION"], "VEC3"), _accessor(clip.doc, clip.blob, figure["WEIGHTS_0"], "VEC4")
+    entry = clip.doc["accessors"][figure["JOINTS_0"]]
+    owner = np.frombuffer(clip.blob, "<u2", 4 * entry["count"], clip.doc["bufferViews"][entry["bufferView"]]["byteOffset"]).reshape(-1, 4)
+    names = [clip.doc["nodes"][i]["name"] for i in clip.doc["skins"][0]["joints"]]
+    return place, weights, owner, names
+
+
+def posed(clip, seconds):
+    """The figure as a viewer shows it at one moment."""
+    place, weights, owner, names = skin_of(clip)
+    entry = clip.doc["accessors"][clip.doc["skins"][0]["inverseBindMatrices"]]
+    back = np.frombuffer(clip.blob, "<f4", 16 * len(names), clip.doc["bufferViews"][entry["bufferView"]]["byteOffset"]).reshape(-1, 4, 4).swapaxes(1, 2)
+    turn = np.stack([clip.world(name, clip.at(seconds)) @ inverse for name, inverse in zip(names, back)])
+    points = np.column_stack([place, np.ones(len(place))])
+    return np.einsum("ni,nijk,nk->nj", weights, turn[owner], points)[:, :3]
+
+
+def test_the_line_is_read_and_written_and_older_programs_stay_as_they_were():
+    plain, said = parse(ALONE), parse(ALONE + "drape body waist 0.55 hem 0.2\n")
+    assert parse(expanded_source(said)) == said
+    assert "drape" not in plain.model_dump()["parts"][0] and "drape" not in expanded_source(plain)
+    assert parse(ALONE + "drape body\n").revision != plain.revision
+    for line, reason in (("drape head", "sculpt"), ("drape body waist 0.4 hem 0.5", "below")):
+        with pytest.raises(ValueError, match=reason):
+            parse(ALONE + line + "\n")
+
+
+def test_a_body_that_has_no_waist_is_refused():
+    with pytest.raises(ValueError, match="hangs from a waist"):
+        embody.checked(parse(ALONE.replace("part body", "stands on four legs\npart body", 1) + "drape body\n"))
+
+
+def test_a_body_without_long_clothes_says_so(tmp_path):
+    with pytest.raises(ValueError, match="no cloth between the legs"):
+        embody.preview(parse(ALONE + "drape body\n" + MOVES), drawn(tmp_path, person()))
+
+
+def test_cloth_hangs_from_joints_of_its_own(hung):
+    clip, report = Pose(hung[0]), hung[1]["drape"]
+    assert max(report["hem"]) * 1.8 == pytest.approx(HEM, abs=0.08)
+    place, weights, owner, names = skin_of(clip)
+    assert np.allclose(weights.sum(axis=1), 1, atol=1e-5)
+    # A point that names one joint twice is not allowed, and Blender drops a part of it.
+    for a in range(4):
+        for b in range(a):
+            assert not ((owner[:, a] == owner[:, b]) & (weights[:, a] > 0) & (weights[:, b] > 0)).any()
+    of_cloth = np.isin(owner, [i for i, name in enumerate(names) if name.startswith("drape_")])
+    share = (weights * of_cloth).sum(axis=1)
+    out = np.hypot(place[:, 0] / 0.33, place[:, 2] / 0.23)
+    low = (place[:, 1] > HEM) & (place[:, 1] < 0.6)
+    assert share[low & (out > 1)].mean() > 0.97
+    # What stands inside of the shell and below it is a leg.
+    assert share[place[:, 1] < HEM - 0.08].max() == 0 and share[place[:, 1] > 1.0].max() == 0
+
+
+def test_a_hand_that_is_grown_together_with_the_robe_comes_free(art, hung):
+    before = embody.preview(parse(ALONE + 'phase a idle body 1.0 1 "a"\n'), art)[1]
+    assert before["binding"]["method"] == "volume-taper" and "drape" not in before
+    assert hung[1]["binding"]["method"] == "volume-local" and hung[1]["drape"]["triangles_cut_from_arms"] > 0
+
+
+def test_the_robe_moves_as_cloth_and_stays_outside_of_the_legs(hung):
+    clip, spans = Pose(hung[0]), {i["phase"]: i for i in hung[1]["intervals"]}
+    place, weights, owner, names = skin_of(clip)
+    cloth = (weights * np.isin(owner, [i for i, name in enumerate(names) if name.startswith("drape_")])).sum(axis=1) > 0.95
+    # What is seen of the robe is its outer side. The shin inside is 0.085 wide.
+    ring = cloth & (place[:, 1] > HEM + 0.02) & (place[:, 1] < HEM + 0.12) & (np.hypot(place[:, 0] / 0.36, place[:, 2] / 0.25) > 0.985)
+    through = []
+    for part in np.linspace(0, 1, 11):
+        moment = spans["b"]["start_s"] + part * (spans["b"]["end_s"] - spans["b"]["start_s"])
+        points = posed(clip, moment)[ring]
+        for side in ("right", "left"):
+            knee, foot = (clip.world(f"{name}_{side}", clip.at(moment))[:3, 3] for name in ("shin", "foot"))
+            along = np.clip((points - knee) @ (foot - knee) / np.sum((foot - knee) ** 2), 0, 1)
+            through.append((np.linalg.norm(points - knee - along[:, None] * (foot - knee), axis=1) < 0.085).mean())
+    assert ring.sum() > 1000 and np.mean(through) < 0.02 and max(through) < 0.06
+    # The end of a phase that repeats meets its beginning.
+    first, last = (posed(clip, spans["b"][at]) for at in ("start_s", "end_s"))
+    first[:, 2] -= spans["b"]["start_z"]
+    last[:, 2] -= spans["b"]["end_z"]
+    assert np.abs(first - last)[cloth].max() < 0.05
+
+
+def test_someone_who_lies_has_the_robe_on_the_legs(hung):
+    clip, end = Pose(hung[0]), max(i["end_s"] for i in hung[1]["intervals"])
+    place, weights, owner, names = skin_of(clip)
+    cloth = (weights * np.isin(owner, [i for i, name in enumerate(names) if name.startswith("drape_")])).sum(axis=1) > 0.95
+    points = posed(clip, end)
+    front = cloth & (place[:, 2] > 0.1) & (place[:, 1] < 0.6)
+    # The legs lie inside of what was in front of them, and nothing goes through the ground.
+    legs = np.stack([clip.world(f"shin_{side}", clip.at(end))[:3, 3] for side in ("right", "left")])
+    near = np.linalg.norm(points[front][:, None] - legs[None], axis=-1).min(axis=0)
+    assert near.max() < 0.35 and points[cloth][:, 1].min() > -0.12
+
+
+def test_a_figure_that_only_stands_wears_its_robe_over_the_stance(art):
+    data, report = embody.preview(parse(ALONE + "drape body\n"), art)
+    assert report["drape"]["joints"] and b"drape_0_0" in data
+    assert not report["intervals"]
+
+
+def test_a_turn_never_goes_the_long_way_round(hung):
+    clip = Pose(hung[0])
+    for (node, path), track in clip.tracks.items():
+        if path == "rotation" and clip.nodes[node]["name"].startswith("drape_"):
+            turns = _accessor(clip.doc, clip.blob, track["output"], "VEC4")
+            assert ((turns[1:] * turns[:-1]).sum(axis=1) > 0).all()

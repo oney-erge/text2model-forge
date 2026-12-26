@@ -15,8 +15,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 | Order | Gap | Why first |
 | --- | --- | --- |
 | 1 | [G9](#g9-bodies-have-no-hands-that-open-or-hold) Hands | The most visible flaw at close range |
-| 2 | [G14](#g14-no-cloth-on-sculpted-bodies) Cloth | Skirts and coats bend with the legs like rubber |
-| 3 | [G68](#g68-a-weapon-came-with-a-head-at-both-ends) Weapons with two heads | A fault of drawings that no measurement notices |
+| 2 | [G68](#g68-a-weapon-came-with-a-head-at-both-ends) Weapons with two heads | A fault of drawings that no measurement notices |
+| 3 | [G72](#g72-a-hand-that-touches-the-clothes-coarsens-the-whole-figure) Hands grown together with clothes | Solved for long clothes with a `drape` line, not for a short coat |
 
 ## From words to shape
 
@@ -173,11 +173,17 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 ### G14. No cloth on sculpted bodies
 
-**Status: Open.**
+**Status: Partly closed.**
 
 - **Seen:** capes are refused. Skirts and tabards are part of the body's surface and bend with the thighs like rubber.
 - **Seen later:** a robe, a coat or hide that touches the arms in the drawing is one surface with them. When a figure raises both arms, it stretches like the skin of a bat between arm and trunk. A priest in a wide robe shows it in `invoke`, and a creature whose arms hang against its back plate shows it in `leap`. The figures in fitted plate and leather that were looked at do not.
-- **Suggested:** generate the cape as its own `cloth` part and hang it on the existing cape joints.
+- **Cause:** the method and not the model that makes the shape. A robe comes out as a thin shell around whole, round legs with air between them. It was bound to the legs because nothing else was there to carry it.
+- **Done:** `drape body` cuts the shell off the legs and the hands off the shell, hangs it on 12 chains of joints and works out once how it swings. Without the line nothing changes. Code: `drape.py`. Tests: `test_drape.py`.
+- **Checked:** four figures of a game, with a long robe, a skirt that is open in front, a robe with a cape and a torn one, walking, striking, standing and falling, each from two sides beside the old version. None needed a number of its own. Six figures without the line came out the same to the byte. In a wide run of the test figure 1.2 in a hundred points of the robe's outer side are inside a leg for a moment.
+- **Not the solver of `articulation/physics.py`:** it moves loose sheets such as a cape and records every point. It knows no shape that the cloth returns to, and its result cannot be played as turns of joints. Both use the same `push_out` for the legs.
+- **Still open:** a cape above the waist moves with the back. A cape as a part of its own is still refused on a sculpted body.
+- **Still open:** cloth does not touch what is held, so a wide robe can go through a shield that hangs low.
+- **Still open:** from one phase that repeats straight into another, such as from `idle` into `walk`, the cloth changes at once. Every other pair goes over in a fifth of a second.
 
 ### G15. Fighters do not react to each other
 
@@ -533,6 +539,15 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** `made_from` compares a model to a millionth of a metre, and what Blender is asked in the same way. The model itself and its hash in the manifest are untouched. Code: `_as_seen` in `spriting.py`. Test: `test_the_last_digits_of_another_processor_are_no_change`.
 - **Checked:** 18 figures of the other computer, chosen by chance. None had counted as the same before, 14 do now.
 - **Still open:** two of the other four differ by millimetres. Whether both computers held the same drawings of these two was not checked, so it may be another step of the fit or simply another drawing.
+
+### G72. A hand that touches the clothes coarsens the whole figure
+
+**Status: Partly closed.**
+
+- **Seen:** in 58 of about 150 figures of a game a sleeve or a robe is pulled up with the raised arm.
+- **Cause:** where a hand is grown together with the clothes, the volume solver cannot tell the arm from the trunk, and the whole figure gets the coarser binding `volume-taper`. That was only a line in the report (`arms_not_separated`).
+- **Done:** with a `drape` line the arms are followed from the wrist up to the armpit, slice by slice, and cut free. All four figures that were tried went from the coarser to the finer binding or kept the finer one.
+- **Still open:** figures without long clothes, such as one in a short coat, keep the coarser binding. The same cut could free their arms too, but it changes finished figures, so it needs a line or a new version of the binding.
 
 ## Running it
 
