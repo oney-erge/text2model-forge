@@ -192,6 +192,19 @@ def test_a_body_with_its_arms_down_is_refused():
         embody.measure(np.asarray(column.vertices), np.asarray(column.faces), 1.8)
 
 
+def test_a_body_whose_hands_are_not_where_it_holds_things_is_refused(art):
+    v, f = embody._load(art / "body" / "mesh.glb")
+    embody.measure(v, f, 1.8, held=True)
+    # The right arm is turned up at the shoulder, as if it pointed at somebody.
+    turned, arm = v.copy(), (v[:, 0] < -SHOULDER[0]) & (v[:, 1] > 0.6)
+    x, y, lift = v[arm, 0] + SHOULDER[0], v[arm, 1] - SHOULDER[1], -0.6
+    turned[arm, 0], turned[arm, 1] = x * np.cos(lift) - y * np.sin(lift) - SHOULDER[0], x * np.sin(lift) + y * np.cos(lift) + SHOULDER[1]
+    with pytest.raises(ValueError, match="no hand where"):
+        embody.measure(turned, f, 1.8, held=True)
+    # Without anything to hold nothing floats, so such a body is only measured.
+    embody.measure(turned, f, 1.8)
+
+
 def test_sculpted_fighter_is_one_textured_skinned_clip(art):
     data, report = embody.preview(program(("idle", "body", 1.0, None), ("swing", "weapon", 0.8, "slash"), ("stagger", "body", 1.0, None)), art)
     doc, blob = _unpack_glb(data)

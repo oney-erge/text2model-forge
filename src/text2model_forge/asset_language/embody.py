@@ -261,11 +261,25 @@ def _shoulder(grid, axis, height, armpit, line):
     return float(max(0.09 * height, min(out, line(up)))), up
 
 
-def measure(vertices, faces, height: float, hints: dict[str, tuple] | None = None):
+def _fist(grid, axis, height, shoulder, wrist, s):
+    """How much of the place where the fist of one side should be is filled, from 0 to 1."""
+    solid, origin, size = grid["solid"], grid["origin"], grid["size"]
+    top, end = (np.array([axis + s * x, y, z]) for x, y, z in (shoulder, wrist))
+    centre, reach = end + 0.02 * height * (end - top) / np.linalg.norm(end - top), 0.035 * height
+    at = np.floor((centre - origin) / size).astype(int)
+    span = np.arange(-int(np.ceil(reach / size)) - 1, int(np.ceil(reach / size)) + 2)
+    cells = at + np.stack(np.meshgrid(span, span, span, indexing="ij"), axis=-1).reshape(-1, 3)
+    cells = cells[np.linalg.norm(origin + (cells + 0.5) * size - centre, axis=1) < reach]
+    held = ((cells >= 0) & (cells < solid.shape)).all(axis=1)
+    return float(solid[tuple(cells[held].T)].sum() / len(cells))
+
+
+def measure(vertices, faces, height: float, hints: dict[str, tuple] | None = None, held: bool = False):
     """Stand the body on the floor at the given height and find its joints from its cross-sections.
 
     An A-pose keeps each arm clear of the trunk below the armpit. That separation, not a detector
-    trained on people, locates the hands and shoulders, so it also reads goblins and ogres.
+    trained on people, locates the hands and shoulders, so it also reads goblins and ogres. A body that is to hold
+    something (`held`) is refused when its hands are not where the arms should end.
     """
     v = vertices - vertices.min(axis=0)
     v = v * (height / v[:, 1].max())
@@ -346,6 +360,12 @@ def measure(vertices, faces, height: float, hints: dict[str, tuple] | None = Non
                   for k, (out, up, front) in hints.items()}
         found = replace(found, **scaled)
     v[:, 2] -= middle
+    # Both arms are taken to hang alike. One that is stretched out, or a scabbard taken for an arm, puts the hands into
+    # the air, and what they hold floats beside the figure. A thin arm fills half of the place, a fist nearly all of it.
+    if held:
+        lost = [side for side, s in SIDES if _fist(grid, axis, height, found.shoulder, found.wrist, s) < 0.3]
+        if lost:
+            raise ValueError(f"no hand where the {' and the '.join(lost)} arm should end; draw both arms hanging alike, with nothing beside them")
     shift = lambda p: (p[0], p[1], p[2] - middle)  # noqa: E731
     return v, replace(found, ankle=shift(found.ankle), shoulder=shift(found.shoulder), wrist=shift(found.wrist), neck=(found.neck[0], found.neck[1] - middle))
 
@@ -679,7 +699,7 @@ def preview(program: Program, art: Path):
     body = parts["body"]
     height = body.sculpt.size
     raw, faces, own = _made(art / "body" / "mesh.glb")
-    vertices, joints = measure(raw, faces, height, body.landmarks)
+    vertices, joints = measure(raw, faces, height, body.landmarks, held=any(slot in parts for slot in PROPS))
     coat = _painted(art / "body", vertices, faces, program.tone, own=own)
     build = build_for(joints, folk.BUILDS.get(body.shape, folk.PLATE))
     if "bow" in parts:
