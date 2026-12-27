@@ -263,6 +263,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `must all "FACT"` | The same for every drawing of the program. In an included file it holds for the whole set, for example that nothing modern is in it. |
 | `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest`. [A body on four legs](#a-body-on-four-legs) has `hip`, `shoulder`, `neck`, `head` and `tail`. |
 | `drape PART [waist UP] [hem UP]` | The long clothes of a sculpted body, such as a robe, a skirt or the tails of a coat, hang from its waist and swing, instead of bending with the legs. See [Long clothes](#long-clothes). |
+| `hands with fingers [wide SHARE]` | A sculpted figure gets hands with fingers that close around what it holds, in place of the fists it was drawn with. See [Hands that hold](#hands-that-hold). |
 | `stands on four legs` | The body is carried by four legs under a level trunk, see [A body on four legs](#a-body-on-four-legs). Every other program stands on two. |
 | `picture PART surface METRES "WORDS" [seed N]` | One material seen straight on, for ground or frames, that covers that many metres |
 | `picture PART icon METRES "WORDS"`, `scene [view wide]`, `object [turn DEGREES] [view above]` | A square painting, a tall painting that fills a phone's page, or one thing cut out. `view wide` lays the scene across a screen. All stop at the drawing. An `object` leaves the shadow and the glow behind that were painted on its backdrop. A shape name on its part, such as `sword` or `bow`, gets it the same checks as a weapon in a hand. `turn DEGREES` lets it lean to the right, so that a long thing fills a square. `view above` is for what lies on the ground, such as a trap or a puddle. Everything else is drawn upright and from the front. |
@@ -319,7 +320,31 @@ drape body
 - A body with nothing between its legs below the hips, such as one in trousers and a short jacket, has nothing that could hang. The forge refuses it and says so.
 - How stiff and how heavy cloth is stands in `[drape]` of `profiles/base.toml`.
 
-A sculpted fighter has no cape, separate head or helmet, since the body is one surface. Its fists stay closed. What is still missing is in [the list of gaps](gaps.md). Check the result from several sides before you use it: the status stays `needs_review` whatever the command prints.
+#### Hands that hold
+
+A drawing gives closed fists, and a model of them is one lump each. A weapon can only be set into such a lump. One line takes them off and builds hands:
+
+```text
+hands with fingers
+```
+
+- It holds for the whole program, so one line in a file that a set includes gives hands to all of it. `without hands` leaves them out for one figure.
+- A palm, four fingers and a thumb are built where the drawn fist began. They are as wide as that fist was and closed around a shaft as thick as the one of this weapon. `wide` sets the width as a fraction of the height, for a body whose fists were drawn too large or too small (0.04 to 0.14).
+- The skin of the new hand is the one of the drawn fist: what the drawing shows of it is laid flat and put on again, with its spots, its contrast and its shine, and what it does not show is a mirror image of what is beside it. A fist whose lights are white and far brighter than the rest of it was drawn in steel and becomes a gauntlet, with plates over the back, the fingers and the wrist.
+- A wide sleeve that hangs around a fist stays where it is.
+- A weapon tells how it is held. Its shaft is measured where `grip` puts the hand: its middle, its direction, how thick it is, and where it ends in a pommel, a guard or a head. The hand moves by up to a finger and a half from there to a place where the shaft is even. The edge is the side to which the head of an axe sticks out, or the way in which a blade is widest. This takes the place of `roll`, which has no effect on a weapon in such a hand.
+- Wrists bend as far as `[hold]` of `profiles/base.toml` says, to one side or to the back, not both at once. What a motion asks for beyond that, the weapon gives with the hand around it.
+- Every blow lands with the edge in the plane of its swing, so a blade is seen broad from the side. The plane is measured from the way the head of the weapon goes. A thrust has none and keeps the turn of the stance, in which the broad side looks to the front. The weapon turns in the fist while it is raised and after the blow, never during the swing.
+- Who stands or walks holds a weapon as upright as the stance asks. Where a wrist cannot do that, the fist goes higher.
+- A hand stays outside the body. The motions were made for a slim one, so on a stout figure or one in thick armour the hand and what it holds move away from the trunk as far as needed, as long as both arms still reach.
+- The second hand closes on the shaft whenever a stance or a strike brings it there, and hangs open at other times. `spriting` puts a sentence under `faults` when it stays away.
+- An archer's hand takes the string with bent fingers, draws it until it meets the body, and the other arm stretches. The arrow lies on the fist beside the bow and is there only while the string is held.
+- A shield lies against the arm that carries it. What is narrower than a hand on its inner side, such as a strap, is something the arm goes under.
+- A figure that carries nothing keeps its hands, paws or wings as they were drawn, so beasts can share the line with everyone else.
+- It takes about 5 to 10 seconds more for each figure. The model keeps its joints, and a hand that opens and closes has one more for each of its two shapes, such as `grip_left` and `rest_left`.
+- The hands are those of a person. Claws and bare bones around a weapon become fingers with skin on them. Where that looks wrong, `without hands` keeps the drawn fists.
+
+A sculpted fighter has no cape, separate head or helmet, since the body is one surface. Without the line above its fists stay closed. What is still missing is in [the list of gaps](gaps.md). Check the result from several sides before you use it: the status stays `needs_review` whatever the command prints.
 
 ### Real things from open libraries
 

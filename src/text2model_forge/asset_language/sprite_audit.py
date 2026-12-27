@@ -58,7 +58,9 @@ def grips(data: bytes, model: dict) -> list[dict]:
     named = {node["name"]: i for i, node in enumerate(nodes) if "name" in node}
     parent = {child: i for i, node in enumerate(nodes) for child in node.get("children", [])}
     height = model["joints"]["height"]
-    centre = GRIP.T @ (0, -PALM * height, 0)
+    default = GRIP.T @ (0, -PALM * height, 0)
+    centres = model.get("hands", {}).get("centres_m", {})
+    right_centre, left_centre = (np.asarray(centres.get(side, default)) for side in ("right", "left"))
     moments = [p for p in model["intervals"] if "contact_s" in p]
     times = np.unique(np.r_[clip.grid, [p["contact_s"] for p in moments]])
 
@@ -69,7 +71,7 @@ def grips(data: bytes, model: dict) -> list[dict]:
         size = clip.sample(node, "scale", times, (1, 1, 1))
         return turn * size[..., None, :], clip.sample(node, "translation", times, (0, 0, 0))
 
-    def world(node):
+    def world(node, centre):
         moved = np.broadcast_to(centre, (len(times), 3))
         seen = set()
         while node is not None:
@@ -88,6 +90,7 @@ def grips(data: bytes, model: dict) -> list[dict]:
             continue
         right, left = named["hand_right"], named["hand_left"]
         hand, other = (right, left) if slot == "weapon" else (left, right)
+        centre, support_centre = (right_centre, left_centre) if slot == "weapon" else (left_centre, right_centre)
         gear = named[slot]
         if parent.get(gear) != hand:
             raise ValueError(f"{slot} is not attached to the expected hand")
@@ -103,7 +106,7 @@ def grips(data: bytes, model: dict) -> list[dict]:
         local = np.einsum("...ij,...j->...i", inverse, centre - at)
         primary = np.broadcast_to(tree.query(local)[0] * scale[..., 0], times.shape)
         # Carry the other fist into hand coordinates, then into the prop.
-        support = world(other)
+        support = world(other, support_centre)
         chain, node = [], hand
         while node is not None:
             if node in chain:

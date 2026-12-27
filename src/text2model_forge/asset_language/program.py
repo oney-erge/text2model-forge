@@ -451,6 +451,13 @@ class Temper(StrictModel):
     crouch: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] = Field(0.0, description="Upright at 0, low and bent forward at 1")
 
 
+class Hands(StrictModel):
+    """Hands with fingers that close around what a sculpted figure holds, in place of the fists its body was drawn with."""
+
+    wide: Annotated[StrictFloat, Field(ge=0.04, le=0.14, allow_inf_nan=False)] | None = Field(
+        None, description="How wide a fist is across its four fingers, as a fraction of the height. Measured on the body if omitted")
+
+
 class Attack(StrictModel):
     """An attack written in the program, or in a file it shares, for a `strike` line to name. It has poses or a description."""
 
@@ -808,6 +815,7 @@ class Program(StrictModel):
     stance: Id | None = Field(None, description="How an armed figure stands and walks. The kit's own carriage if omitted")
     stands: Literal[4] | None = Field(None, description="How many legs carry a sculpted body. Two if omitted")
     temper: Temper | None = Field(None, description="How it moves in everything it does")
+    hands: Hands | None = Field(None, description="Fingers around what a sculpted figure holds. The fists it was drawn with if omitted")
     trail: Trail | None = None
     masks: list[Mask] = Field(default_factory=list, max_length=3)
     kit: Literal["armour", "diorama", "emblem"] | None = Field(None, description="The kit that compiles this program, for a command that is not told")
@@ -856,7 +864,7 @@ class Program(StrictModel):
             data.pop("anatomy", None)
         if not self.tracks:
             data.pop("tracks", None)
-        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "stands", "temper", "trail", "kit", "portrait", "size", "path", "look", "model", "called"):
+        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "stands", "temper", "hands", "trail", "kit", "portrait", "size", "path", "look", "model", "called"):
             if getattr(self, name) is None:
                 data.pop(name, None)
         if not self.masks:
@@ -1314,6 +1322,10 @@ def recipes(program: Program) -> dict[str, str]:
         shape = emit("shape/" + p.id, ref, p.shape, p.box.model_dump() if p.box else None, *words)
         emit("paint/" + p.id, shape, p.paint, p.protect, *(tone if words else []))
     skeleton = [program.anatomy.model_dump(mode="json", exclude={"targets", "follow", "clearances"})] if program.anatomy else []
+    if program.hands and root.sculpt and not program.stands:
+        held = {p.id: jobs["shape/" + p.id] for p in program.parts if p.id in ("weapon", "offhand", "bow", "shield")}
+        if held:
+            skeleton.append({"hands": program.hands.model_dump(), "equipment": held})
     rig = emit("rig/" + root.id, jobs["shape/" + root.id], root.kind, *skeleton)
 
     def bind(p):

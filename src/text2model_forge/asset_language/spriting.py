@@ -167,9 +167,12 @@ def _body(joints: dict) -> dict:
 
 
 def _unheld(report: dict) -> list[str]:
-    """What a hand closes on nothing for, see `beside` in embody."""
-    return [f"all sheets: the hand closes on nothing, no part of the {part['slot']} is where it is held; give its sculpt line another grip"
-            for part in report.get("equipment", ()) if part.get("held") == "nothing"]
+    """What a hand closes on nothing for, see `beside` in embody and `solve` in holding."""
+    hands = report.get("hands", {})
+    short = hands.get("second_hand", {}).get("off_m", 0.0)
+    return [*([f"all sheets: the second hand stays up to {100 * short:.0f} cm away from what it helps to hold; give the weapon another grip or the program another stance"]
+              if short > 1.5 * hands.get("finger_m", 1.0) else []), *(f"all sheets: the hand closes on nothing, no part of the {part['slot']} is where it is held; give its sculpt line another grip"
+            for part in report.get("equipment", ()) if part.get("held") == "nothing")]
 
 
 def _look(out: Path, sheets: list[dict]) -> Path:

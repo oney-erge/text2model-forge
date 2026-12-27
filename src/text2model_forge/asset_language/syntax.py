@@ -25,6 +25,7 @@ from .program import (
     Finish,
     Frame,
     Glow,
+    Hands,
     Layer,
     Life,
     Light,
@@ -217,6 +218,13 @@ def _temper(tokens) -> Temper:
     return Temper(**_options(tokens, ("weight", "fury", "crouch")))
 
 
+def _hands(tokens) -> Hands:
+    usage = "with fingers [wide SHARE]"
+    if tokens[:2] != ["with", "fingers"]:
+        raise ValueError(f"expected hands {usage}")
+    return Hands(**_named(tokens[2:], ("wide",), f"hands {usage}"))
+
+
 def _mask(tokens, before: Mask | None = None) -> Mask:
     """A shared file can mark the body and a program its own shield in the same color."""
     if len(tokens) < 2:
@@ -291,7 +299,7 @@ def _stands(tokens) -> int | None:
     return LEGS[tokens[1]]
 
 
-SHARED = {"tone": _tone, "light": _light, "glow": _glow, "temper": _temper, "stands": _stands, "trail": _trail, "portrait": _portrait, "size": _size, "path": _path, "model": _model}
+SHARED = {"tone": _tone, "light": _light, "glow": _glow, "temper": _temper, "hands": _hands, "stands": _stands, "trail": _trail, "portrait": _portrait, "size": _size, "path": _path, "model": _model}
 ONCE = {"style", "setting", "dress", "called", "stance", "kit", "look", *SHARED}  # said once in a program
 OWN = ONCE | {"camera"}  # and what a program says itself wins over a line it includes
 
@@ -729,6 +737,8 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         rows.append(line("stands", "on", next(word for word, legs in LEGS.items() if legs == program.stands), "legs"))
     if m := program.temper:
         rows.append(line("temper", "weight", m.weight, "fury", m.fury, "crouch", m.crouch))
+    if program.hands:
+        rows.append(line("hands", "with", "fingers", *(("wide", program.hands.wide) if program.hands.wide else ())))
     if g := program.glow:
         rows.append(line("glow", g.paint, "strength", g.strength, "reach", g.reach))
     if t := program.trail:
