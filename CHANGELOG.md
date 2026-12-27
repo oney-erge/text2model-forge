@@ -17,6 +17,8 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Fixed
 
+- **The tip of a drawn fist floated beside the new hand.** The drawn fist is looked for down to nine finger's breadths below the wrist,
+  and a long narrow one reaches further. What hung on the body by the fist alone goes with it now.
 - **A knee guard hung on the hem of a coat, and scraps of the hem floated beside a leg.** `drape` tells cloth from leg by how far a point
   lies from the bone. What sticks out between the tails of a coat went to the cloth, and folds that touch the leg stayed on it as
   loose crumbs. Each side now gives up what it cannot hold: cloth comes down from the waist, and what the body shows below the waist
