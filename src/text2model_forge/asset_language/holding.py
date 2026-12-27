@@ -1033,8 +1033,11 @@ def inside(vertices, faces, pitch):
 
 
 def spread(vertices, faces, spacing):
-    """Points all over a thing, about `spacing` apart."""
-    return _sample_surface(vertices, faces, spacing)
+    """Points all over a thing, about `spacing` apart: one for every cell of that width in which its surface lies. A shape of many
+    small triangles gives a point for each of them otherwise, and a shield had forty thousand."""
+    points = _sample_surface(vertices, faces, spacing)
+    _, first = np.unique(np.floor(points / spacing).astype(int), axis=0, return_index=True)
+    return points[np.sort(first)]
 
 
 def drawn(grip: Grip):

@@ -279,6 +279,15 @@ def test_a_shield_is_carried_outside_a_body_that_is_stouter_than_the_motion_thin
     assert np.allclose(upper, still) and moved == 0
 
 
+def test_the_points_on_a_thing_are_as_far_apart_as_asked():
+    """A shape of many small triangles must not give a point for each of them: every one is asked again for every moment of a clip."""
+    disc = trimesh.creation.cylinder(radius=0.4, height=0.05).subdivide().subdivide().subdivide()
+    points = holding.spread(disc.vertices, disc.faces, 0.06)
+    assert len(disc.faces) > 5000 and 150 < len(points) < 700
+    # And none of the thing is left out: every corner of it has a point within a cell.
+    assert np.linalg.norm(disc.vertices[:, None] - points[None], axis=2).min(axis=1).max() < 0.06 * 3**0.5
+
+
 def test_the_arm_of_a_shield_keeps_its_slope(art, knight):
     """A shield looks where the forearm that carries it points it. Hands with fingers move that arm and do not turn the shield."""
     plain = Pose(embody.preview(parse(BODY + SWORD + SHIELD + MOVES), art / "sword")[0])
