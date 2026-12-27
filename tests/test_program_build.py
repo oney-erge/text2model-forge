@@ -486,3 +486,49 @@ def test_a_kept_effect_leans_when_its_turn_changes(tmp_path, monkeypatch):
     assert shape() == (95, 40, 105, 160)
     assert sculpting.sculpt(parse(upright + " turn 90\n"), tmp_path)["parts"]["flame"]["drawing"]["cut_again"] and shape() == (40, 95, 160, 105)
     assert "cut_again" not in sculpting.sculpt(parse(upright + " turn 90\n"), tmp_path)["parts"]["flame"]["drawing"] and len(calls) == 1
+
+
+@pytest.mark.parametrize("stage", ["drawings", "models", "files"])
+def test_failed_batch_keeps_previous_delivery_and_names_only_failed_members(tmp_path, monkeypatch, stage):
+    pack = _pack(tmp_path, 'deliver "one.forge" to "A"\ndeliver "two.forge" to "B"\n', one=THINGS, two=THINGS)
+    monkeypatch.setattr(sculpting, "sculpt_together", lambda *a, **kw: {"two": "timeout"})
+    monkeypatch.setattr(packing, "make", lambda *a, **kw: pytest.fail("unexpected implicit retry"))
+    work, out = tmp_path / "work", tmp_path / "out"
+    result = packing.build(pack, work, out, stop_after=stage)
+    assert result["status"] == "blocked" and result["failed"] == {"two": "timeout"}
+    assert result["retry_only"] == ["two"]
+    assert not out.exists() and not (work / "pack.json").exists()
+
+
+def test_check_work_before_starting_a_drawing(tmp_path, monkeypatch, drawn):
+    pack = _pack(tmp_path, 'deliver "things.forge" to "Art"\n', things=THINGS)
+    packing.build(pack, tmp_path / "work", tmp_path / "game", blender="blender")
+    monkeypatch.setattr(sculpting, "sculpt_together", lambda *a, **kw: pytest.fail("started a drawing"))
+    with pytest.raises(ValueError, match="use another work folder"):
+        packing.build(pack, tmp_path / "work", tmp_path / "elsewhere", stop_after="drawings")
+
+
+def test_audit_compares_images_and_source_without_writing(tmp_path, blender):
+    from text2model_forge.asset_language.sprite_audit import audit
+
+    text = BASE + "kit armour\n" + VIEWS + "mask red weapon\n"
+    pack = _pack(tmp_path, 'deliver "squire.forge" to "Units/*"\n', squire=text)
+    work, out = tmp_path / "work", tmp_path / "game"
+    assert audit(pack, work, out)["status"] == "mismatch" and not work.exists()
+    packing.build(pack, work, out, blender="blender")
+    assert audit(pack, work, out)["status"] == "matched"
+    mask = next((out / "Units/squire/masks").glob("*.png"))
+    mask.write_bytes(b"old")
+    report = audit(pack, work, out)
+    assert report["status"] == "mismatch" and mask.name in str(report["members"][0]["differences"])
+    assert mask.read_bytes() == b"old"
+    with pytest.raises(ValueError, match="no sprite"):
+        audit(pack, work, out, only=["absent"])
+
+
+def test_audit_refuses_paths_outside_the_pack(tmp_path):
+    from text2model_forge.asset_language.sprite_audit import audit
+
+    pack = _pack(tmp_path, 'deliver "squire.forge" to "../bad"\n', squire=BASE + VIEWS)
+    with pytest.raises(ValueError, match="outside"):
+        audit(pack, tmp_path / "work", tmp_path / "game")

@@ -139,6 +139,13 @@ def register(subparsers) -> None:
     match = verbs.add_parser("compare", help="put finished sprite sets side by side at one scale and name the ones that do not match")
     match.add_argument("sprites", type=Path, nargs="+", help="output folders of program sprites")
     match.add_argument("--out", type=Path, required=True, help="folder for compare.png and compare.json")
+    compare_files = verbs.add_parser("audit-sprites", help="compare saved sprite models and images with a delivery without rebuilding")
+    compare_files.add_argument("source", type=Path)
+    compare_files.add_argument("--work", type=Path, required=True)
+    compare_files.add_argument("--out", type=Path, required=True)
+    compare_files.add_argument("--only", action="append", metavar="NAME")
+    compare_files.add_argument("--grips", action="store_true", help="measure held objects on sculpted figures")
+
     whole = verbs.add_parser("build", help="draw, model, render and finish a program or a pack of programs, and deliver the files a game loads")
     whole.add_argument("source", type=Path, help="a program, or a pack file that lists programs and where their work goes")
     whole.add_argument("--work", type=Path, required=True, help="folder that keeps drawings, models and sheets between builds")
@@ -695,6 +702,10 @@ def _run(args):
         from .library import find
 
         return {"use": args.use, "found": find(args.use, " ".join(args.words), resolve_settings(), args.limit)}
+    if args.verb == "audit-sprites":
+        from .sprite_audit import audit
+
+        return audit(args.source, args.work, args.out, only=args.only, measure=args.grips)
     if args.verb == "build":
         from .packing import build
 

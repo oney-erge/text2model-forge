@@ -21,6 +21,7 @@ reader in a game is always the one that knows the files beside it.
 from __future__ import annotations
 
 import hashlib
+from importlib.util import find_spec
 import json
 import os
 import shlex
@@ -386,30 +387,39 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
     chosen = [member for member in found if not only or member["name"] in only]
     # Every program is asked before the first is drawn, so nothing fails hours later that its text could have told.
     wanted, refused = {}, []
+    needs_scipy = []
     for member in chosen:
         try:
-            wanted[member["name"]] = _wanted(read(member["program"]))
+            program = read(member["program"])
+            wanted[member["name"]] = _wanted(program)
+            if any(p.id == "body" and p.sculpt and p.kind == "skin" for p in program.parts):
+                needs_scipy.append(member["name"])
         except ValueError as reason:
             refused.append(f"{member['name']}: {reason}")
     if refused:
         raise ValueError("\n".join(refused))
     if dry_run:
         return {"pack": pack, "status": "dry_run", "readers": readers, "members": [{"name": m["name"], "delivers": wanted[m["name"]], "to": m["to"]} for m in chosen]}
+    index = work / "pack.json"
+    before = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
+    if before and (before.get("pack"), _out_from(work, before.get("out", ""))) != (pack, root):
+        raise ValueError(f"{work} holds the work of the pack {before.get('pack')} for {_out_from(work, before.get('out', ''))}; use another work folder")
+    if needs_scipy and stop_after == "files" and find_spec("scipy") is None:
+        raise ValueError(f"{needs_scipy[0]}: sculpted bodies require scipy for binding. Install the handling extra with pip install .[handling]")
     failed = {}
     if stop_after != "files" or len(chosen) > 1:
         from .sculpting import sculpt_together
 
         failed = sculpt_together([(read(member["program"]), work / "art" / member["name"]) for member in chosen], work / "art", comfy_url=comfy_url,
                                  stop_after="drawing" if stop_after == "drawings" else "geometry")
+    if failed:
+        return {"pack": pack, "status": "blocked", "failed": failed, "retry_only": sorted(failed),
+                "members": [{"name": m["name"]} | ({"failed": failed[m["name"]]} if m["name"] in failed else {}) for m in chosen]}
     if stop_after != "files":
         from .look_pages import drawings
 
         shown = [(f"{member['name']}, {part.id}", work / "art" / member["name"] / part.id) for member in chosen for part in read(member["program"]).parts if part.sculpt or part.picture]
-        return {"pack": pack, "status": "drawn" if stop_after == "drawings" else "modelled", "look": drawings(shown, work / "look"), "members": [{"name": m["name"]} | ({"failed": failed[m["name"]]} if m["name"] in failed else {}) for m in chosen]}
-    index = work / "pack.json"
-    before = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
-    if before and (before.get("pack"), _out_from(work, before.get("out", ""))) != (pack, root):
-        raise ValueError(f"{work} holds the work of the pack {before.get('pack')} for {_out_from(work, before.get('out', ''))}; use another work folder")
+        return {"pack": pack, "status": "drawn" if stop_after == "drawings" else "modelled", "look": drawings(shown, work / "look"), "members": [{"name": m["name"]} for m in chosen]}
     known = {member["name"]: member for member in before.get("members", [])}
     quality = resolve_settings().get("deliver.picture_quality")
     # The reader goes first: it is the one that knows the files this build is about to write.
