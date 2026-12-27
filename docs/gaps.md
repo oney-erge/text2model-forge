@@ -602,6 +602,14 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Cause:** a held thing is one rigid part. Joints that swing exist for cloth only ([G75](#g75-the-cloth-took-the-skin-of-bare-legs-along)), and they hang from the waist.
 - **Suggested:** a part that hangs from a point of a weapon by a chain of its own length, moved by the same rules as the cloth in `drape.py` and recorded as joint turns.
 
+### G76. A flail is one stiff piece
+
+**Status: Open.**
+
+- **Seen:** eight drawings of a flail were good. Built as a weapon, the chain and the ball stand beside the haft in every frame, also in the middle of a blow.
+- **Cause:** a held thing is one rigid part. Joints that swing exist for cloth only ([G75](#g75-the-cloth-took-the-skin-of-bare-legs-along)), and they hang from the waist.
+- **Suggested:** a part that hangs from a point of a weapon by a chain of its own length, moved by the same rules as the cloth in `drape.py` and recorded as joint turns.
+
 ## Running it
 
 ### G20. Setup of the small geometry model was undocumented
