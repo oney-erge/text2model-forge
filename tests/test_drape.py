@@ -193,6 +193,17 @@ def test_someone_who_lies_has_the_robe_on_the_legs(hung):
     assert near.max() < 0.35 and points[cloth][:, 1].min() > -0.12
 
 
+def test_the_front_of_a_robe_stays_before_someone_who_crouches(art):
+    data, report = embody.preview(parse(ALONE + "drape body\ntemper crouch 1\n" + MOVES), art)
+    clip = Pose(data)
+    place, weights, owner, names = skin_of(clip)
+    cloth = (weights * np.isin(owner, [i for i, name in enumerate(names) if name.startswith("drape_")])).sum(axis=1) > 0.95
+    front = cloth & (place[:, 2] > 0.1) & (place[:, 1] < HEM + 0.12)
+    for phase in report["intervals"]:
+        ankles = [clip.world(f"foot_{side}", clip.at(phase["start_s"]))[2, 3] for side in ("right", "left")]
+        assert (posed(clip, phase["start_s"])[front][:, 2] > max(ankles)).mean() > 0.95, phase["phase"]
+
+
 def test_a_figure_that_only_stands_wears_its_robe_over_the_stance(art):
     data, report = embody.preview(parse(ALONE + "drape body\n"), art)
     assert report["drape"]["joints"] and b"drape_0_0" in data

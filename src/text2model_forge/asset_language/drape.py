@@ -492,10 +492,16 @@ def swing(scene, drape: Drape, joints, bind, poses, intervals, clock, loops):
         heavy = [GRAVITY * (m["body"][0][:, 1] - (0, 1, 0)) for m in moment]
         capsules = [legs(m) for m in moment]
         flat = [lain[i] - d for i, d in zip(chosen, drift)]
+        low = [lying[i] for i in chosen]
+        # The cloth begins as it was drawn, around the legs as they stood there, and the body takes its first pose in it. Hung on a
+        # body that bends its knees already, the front of a skirt would begin behind the thighs and stay there.
+        early = rules["settle"]
+        for states, drawn in ((shape, rest), (heavy, np.zeros(3)), (capsules, legs(still)), (flat, rest), (low, 0.0)):
+            states[:0] = [drawn + (states[0] - drawn) * min(1.5 * k / early, 1) for k in range(early)]
         dt = float(clock[chosen[1]] - clock[chosen[0]] if len(chosen) > 1 else 1 / 60) / rules["steps"]
         calm, spread = np.exp(-rules["drag"] * dt), 1 - np.exp(-rules["fold"] * dt)
-        p, speed, out = shape[0].copy(), np.zeros_like(rest), np.zeros((len(chosen), *rest.shape))
-        order = [0] * rules["settle"] + list(range(len(chosen))) * (rules["loops"] if phase["phase"] in loops else 1)
+        p, speed, out = rest.copy(), np.zeros_like(rest), np.zeros((len(shape), *rest.shape))
+        order = list(range(early)) + list(range(early, len(shape))) * (rules["loops"] if phase["phase"] in loops else 1)
         for before, now in zip(order, order[1:]):
             if now < before:
                 # The round starts again in the moment in which it ended.
@@ -510,11 +516,11 @@ def swing(scene, drape: Drape, joints, bind, poses, intervals, clock, loops):
                 speed = speed + dt * (pull * (target - p) + mix(heavy[before], heavy[now]))
                 speed = carried + (speed - carried) * calm
                 new = settle(target + _evened(p + dt * speed - target, spread), target, mix(capsules[before], capsules[now]))
-                new += mix(lying[chosen[before]], lying[chosen[now]]) * (mix(flat[before], flat[now]) - new)
+                new += mix(low[before], low[now]) * (mix(flat[before], flat[now]) - new)
                 speed = (new - p) / dt
                 p = new
             out[now] = p
-        played.append((chosen, out + drift[:, None, None], phase["phase"] in loops))
+        played.append((chosen, out[early:] + drift[:, None, None], phase["phase"] in loops))
     lines = _links(drape, _joined(played, len(poses), rules["over"]))
     start = _links(drape, rest[None])
     turned = _frames(lines) @ np.swapaxes(_frames(start), -1, -2)
