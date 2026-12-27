@@ -138,21 +138,22 @@ def bridges(vertices, faces, owner, free, height):
     return mixed & (top < np.array([np.inf, *free])[of.max(axis=1)] - 0.01 * height)
 
 
-def closed(coat, vertices, glued):
-    """The painted surface without the triangles in `glued`, with a lid on every hole that this leaves. Returns the coat, the points
-    and which point each one was made from."""
+def _pieces(joined, count):
+    """The number of the piece that each of `count` points is in, where every row of `joined` holds points that belong together."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
+    ends = np.concatenate([joined[:, k : k + 2] for k in range(joined.shape[1] - 1)])
+    return connected_components(coo_matrix((np.ones(len(ends)), ends.T), shape=(count, count)), directed=False)[1]
+
+
+def closed(coat, vertices, glued):
+    """The painted surface without the triangles in `glued`, with a lid on every hole that this leaves. Returns the coat, the points
+    and which point each one was made from."""
     of = coat.source[coat.faces]
     count = len(vertices)
-
-    def pieces(triangles):
-        ends = np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]]])
-        return connected_components(coo_matrix((np.ones(len(ends)), ends.T), shape=(count, count)), directed=False)[1]
-
     # A crumb between the two would float in the air.
-    label = pieces(of[~glued])
+    label = _pieces(of[~glued], count)
     size = np.bincount(label[of[~glued][:, 0]], minlength=label.max() + 1)
     touched = np.zeros(count, bool)
     touched[np.unique(of[glued])] = True
@@ -168,7 +169,7 @@ def closed(coat, vertices, glued):
     rim, corner = kept[open_], corners[open_]
     faces, points, source, uv, made = [coat.faces[~gone]], [vertices], [coat.source], [coat.uv], [np.arange(count)]
     if len(rim):
-        ring = connected_components(coo_matrix((np.ones(len(rim)), rim.T), shape=(count, count)), directed=False)[1][rim[:, 0]]
+        ring = _pieces(rim, count)[rim[:, 0]]
         for k, which in enumerate(np.unique(ring)):
             mine = ring == which
             middle = vertices[rim[mine]].reshape(-1, 3).mean(axis=0)
@@ -266,10 +267,24 @@ def carried(drape: Drape, points, shares):
     return replace(drape, on=on / np.maximum(on.sum(axis=-1, keepdims=True), 1e-9))
 
 
-def cut(coat, vertices, taken):
-    """Part the painted surface: triangles with most of their corners in `taken` go to the cloth. Both sides keep corners of their own along
-    the cut. Returns the coat, the points, and which of them are cloth."""
-    mine = taken[coat.source[coat.faces]].sum(axis=1) >= 2
+def sides(drape: Drape, joints, points, triangles, taken, arms):
+    """Which triangles are cloth: those with most of their corners in `taken`, once each side has given up what it cannot hold. Cloth
+    comes down from the waist, so a knee guard that sticks out between the tails of a coat stays on the knee. What the body shows below
+    the waist belongs to a foot, a hand or the trunk, so a scrap of the hem goes with the hem. A piece of its own in the drawing stays."""
+    mine, whole = taken[triangles].sum(axis=1) >= 2, _pieces(triangles, len(points))[triangles[:, 0]]
+    top = share(drape, points)[1][triangles].min(axis=1)
+    body = (top < 0) | (points[triangles, 1].min(axis=1) < 0.09 * joints.height) | (arms[triangles].max(axis=1) > 0.5)
+    for cloth in (True, False):
+        which = np.flatnonzero(mine == cloth)
+        name = _pieces(triangles[which], len(points))[triangles[which, 0]]
+        holds = (top[which] < 0.5 if cloth else body[which]) | (np.bincount(name)[name] == np.bincount(whole)[whole[which]])
+        mine[which[np.bincount(name, holds)[name] == 0]] = not cloth
+    return mine
+
+
+def cut(coat, vertices, mine):
+    """Part the painted surface: the triangles in `mine` go to the cloth. Both sides keep corners of their own along the cut. Returns the
+    coat, the points, and which of them are cloth."""
     faces, count = coat.faces.copy(), len(coat.source)
     both = np.intersect1d(np.unique(faces[mine]), np.unique(faces[~mine]))
     moved = np.arange(count)

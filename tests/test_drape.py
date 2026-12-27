@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from test_sculpted_fighter import BACK, FRONT, WORDS, Pose, person, silhouette
 
-from text2model_forge.asset_language import embody
+from text2model_forge.asset_language import drape, embody
 from text2model_forge.asset_language.syntax import expanded_source, parse
 from text2model_forge.asset_language.timing import _accessor
 
@@ -96,6 +98,30 @@ def test_cloth_hangs_from_joints_of_its_own(hung):
     assert share[low & (out > 1)].mean() > 0.97
     # What stands inside of the shell and below it is a leg.
     assert share[place[:, 1] < HEM - 0.08].max() == 0 and share[place[:, 1] > 1.0].max() == 0
+
+
+def test_neither_the_cloth_nor_the_body_keeps_a_scrap_that_it_cannot_hold():
+    turn = np.linspace(0, 2 * np.pi, drape.COLUMNS, endpoint=False)
+    rows = np.linspace(1.0, 0.4, drape.ROWS + 1)
+    rest = np.stack([np.stack([0.3 * np.sin(turn), np.full(len(turn), y), 0.3 * np.cos(turn)], axis=1) for y in rows], axis=1)
+    hung = drape.Drape(1.0, 0.0, np.full(drape.COLUMNS, 0.4), rest, (0.1, 0.1), 3, {})
+    # One sheet of 10 columns from the shoulder to the ground, and a patch of its own beside it.
+    y, x = np.meshgrid(np.arange(1.2, -0.01, -0.05), np.arange(10) * 0.05, indexing="ij")
+    at = np.arange(y.size).reshape(y.shape)
+    quads = np.stack([at[:-1, :-1], at[1:, :-1], at[1:, 1:], at[:-1, 1:]], axis=-1).reshape(-1, 4)
+    alone = np.array([[0.6, 0.5, 0.3], [0.65, 0.5, 0.3], [0.6, 0.45, 0.3]])
+    points = np.concatenate([np.column_stack([x.ravel(), y.ravel(), np.full(y.size, 0.3)]), alone])
+    triangles = np.concatenate([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]], [[y.size, y.size + 1, y.size + 2]]])
+    column, high = points[:, 0] / 0.05, points[:, 1]
+    knee = (column > 6.5) & (column < 8.5) & (abs(high - 0.55) < 0.06)
+    scrap = (column < 1.5) & (abs(high - 0.6) < 0.06)
+    taken = ((column < 3.5) & (high < 1.01) & (high > 0.39) & ~scrap) | knee | (column > 11)
+    mine = drape.sides(hung, SimpleNamespace(height=1.8), points, triangles, taken, np.zeros(len(points)))
+    inside = lambda which: which[triangles].all(axis=1)  # noqa: E731
+    assert inside(knee).any() and not mine[inside(knee)].any() and mine[inside(scrap)].all() and mine[-1]
+    assert mine[inside(taken & ~knee)].all() and not mine[inside((column > 3.5) & ~knee & (column < 11))].any()
+    # A hand that lies on the cloth is no scrap of it.
+    assert not drape.sides(hung, SimpleNamespace(height=1.8), points, triangles, taken, scrap.astype(float))[inside(scrap)].any()
 
 
 def test_a_hand_that_is_grown_together_with_the_robe_comes_free(art, hung):

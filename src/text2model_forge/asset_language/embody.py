@@ -738,7 +738,8 @@ def draped(scene, spec, joints: Joints, bind, vertices, coat, order, weights, ow
     legs = every[:, [BONES.index(name) for name in drape.CARRY]]
     legs[:, 0] += 1 - legs.sum(axis=1)
     found = drape.carried(found, vertices[held < 0.5], legs[held < 0.5])
-    coat, vertices, source, cloth = drape.cut(coat, vertices, drape.cloth(found, joints, vertices, held))
+    mine = drape.sides(found, joints, vertices, coat.source[coat.faces], drape.cloth(found, joints, vertices, held), held)
+    coat, vertices, source, cloth = drape.cut(coat, vertices, mine)
     bones = (*BONES, *drape.hang(scene, found, bind))
     order, weights = order[source].astype(np.int64), weights[source].copy()
     on, values, body = drape.weights(found, vertices[cloth], len(BONES))
