@@ -35,7 +35,7 @@ dependencies = [
 
 [project.optional-dependencies]
 handling = [
-  "mujoco>=3.4,<4",
+  "mujoco>=3.4,<5",
   "scipy>=1.13,<2",
 ]
 local-ai = [
