@@ -614,6 +614,48 @@ The optional `--contacts` folder must be new and outside the work and delivery f
 
 The manifests carry no names of an engine and no units but pixels and metres. What a unit or a button is in a game stays in the game.
 
+### Production profiles and revision history
+
+`program build --production PROFILE.json` resolves the [version 1 profile](../examples/asset-language/pack/production.json) into the same programs before validation, estimation and delivery. The profile is optional. Start with three separate directories. Each machine needs its own work and output directories. Only the cache may be shared.
+
+```powershell
+$pack = "examples/asset-language/pack/skirmish.pack"
+$profile = "examples/asset-language/pack/production.json"
+python -m text2model_forge program build $pack --production $profile --work W --out Review --cache Shared --dry-run
+python -m text2model_forge program build $pack --production $profile --work W --out Review --cache Shared --only squire
+python -m text2model_forge program audit-sprites $pack --production $profile --work W --out Review --only squire --grips
+python -m text2model_forge program history squire --work W
+python -m text2model_forge program restore REVISION_DIGEST --work W --out Earlier
+```
+
+Use the digest from `history`. Restore verifies the bytes and writes a fresh review folder. It leaves the selected revision and delivery unchanged. The namespace and member name identify the asset in this work folder. A saved revision covers its resolved program, recorded provenance and exact delivered files. A scene revision covers the composition, reference digests and final PNG. Keep the source files and masks under version control for later edits.
+
+- `production.assets` in the report lists changed inputs and matching cache entries. The estimate counts local work before any shared cache lookup restores files. After delivery, `differences` lists changed files and the changed pixel bounds for equal-sized PNGs. All saved results need review.
+- With no `--cache`, work history also stores intermediate results. A trusted shared directory can reuse drawings, geometry, compiled clips, sheets, models and edit results. Use matching code, settings and model installations. A cache verifies hashes but cannot authenticate its writers. Keep it private. A miss can invoke a worker. Plan with `--dry-run` first.
+- `--only` accepts members and scenes. Selecting a member includes scenes that use it. Selecting a scene includes its source members. A scene using only external images can be composed without rebuilding any member. The builder records progress after each completed delivery. Continue using the same profile with this work directory.
+
+#### Targets and motion
+
+A target names default `directions`, optional `pixels_per_metre`, per-sheet direction lists in `views` and mandatory lists in `required`. A dedicated camera stays intact unless named in `views`. Missing required directions fail before generation. A `visibility` threshold from 0 to 1 adds review notes for measured parts at contact, or on the last held frame before a throw.
+
+An asset can set `target`, `style`, `free_arms`, `fit_grips` and `strikes`. The following example assumes a sculpted biped with a held weapon and a swing phase called `cast`.
+
+```json
+{"free_arms": true, "fit_grips": ["weapon"], "strikes": {"cast": "throw"}}
+```
+
+The same fitting and motion choices work in a program as `free_arms body`, `fit_grip weapon` and `strike cast throw`. Use `free_arms` for a body without a drape. Inspect the shoulder, cuff and torso at full reach even if the binding now succeeds. Fitting requires a shaft through the fist with room on both sides. Check the taper, texture and grip after fitting a weapon or offhand.
+
+Both `throw` and `sling` require a weapon and a contact frame on each associated sheet. A throw hides the weapon from contact onward and launches from the grip. A sling keeps the launcher and launches from its tip. Sprites expose `release` and `launch_m`. The game supplies the projectile. For 3D playback read `release` from the model clip or GLB animation extras. At clip-relative `time_s`, launch from `origin` and hide the part if `detach` is true. Restore its visibility when replaying.
+
+#### Illustration references
+
+Define `identities` once per profile. Use `{"asset":"squire"}` for a program that delivers a portrait, `{"asset":"things","part":"shield"}` for a front drawing, or `{"image":"refs/guard.png"}` for a local reference. An optional `sha256` pins the bytes. Optional `traits` describe the subject for edits. Record the source in `licence`. A shared style supplies a background colour and optional words. Applying a style with words to a member replaces its program style.
+
+Give each scene a PNG destination outside member and reader folders, a pixel size, and a cast in drawing order. Each box gives left, top, right and bottom as fractions of the canvas. Figures keep their proportions and align to the bottom. Set `mirror` to flip a figure. An optional background identity fills the canvas. Plain composition uses the original references locally.
+
+For a local ComfyUI edit add `"edits": [{"instruction":"Add snow to the boots","mask":"masks/boots.png","seed":12}]` to a scene. Paths are relative to the profile. Each edit passes the current composition through the Studio Qwen Image Edit 2511 workflow. A grayscale mask of the same dimensions limits the final change. White accepts the result, black preserves the original and gray blends them. Review the edited area for identity changes. A changed pin or an externally modified scene file stops the build.
+
 ### Read it in Unity
 
 `ForgeSprites.cs` is an editor script. It reads every `sprites.json` under a folder, of figures and of effects, and refuses a set of sheets that is not whole. It cuts the sheets into sprites whose pivot is the ground under the figure, gives each sheet its mask as a secondary texture, and writes one clip for each state and one controller for each figure. A second run leaves a sheet alone whose settings already match.

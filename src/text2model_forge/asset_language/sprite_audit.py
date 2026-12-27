@@ -276,7 +276,7 @@ def _contacts(folder, name, directions, pixels):
             yield {**info, "contact": index, "visible": visible}, _cell(strip, title, notes, "")
 
 
-def audit(source: Path, work: Path, out: Path, *, only=None, measure=False, contacts: Path | None = None, directions=None, body_pixels=76) -> dict:
+def audit(source: Path, work: Path, out: Path, *, only=None, measure=False, contacts: Path | None = None, directions=None, body_pixels=76, production: Path | None = None) -> dict:
     """Compare saved sheets and masks byte for byte, including portraits placed separately."""
     if measure:
         from importlib.util import find_spec
@@ -284,6 +284,10 @@ def audit(source: Path, work: Path, out: Path, *, only=None, measure=False, cont
         if find_spec("scipy") is None:
             raise ValueError("grip measurements require scipy. Install the handling extra")
     pack, members, _ = packing.members(source)
+    if production:
+        from .production import Profile
+
+        profile = Profile.model_validate_json(production.read_bytes())
     if contacts:
         if not 8 <= body_pixels <= 512 or any(contacts.resolve().is_relative_to(p.resolve()) for p in (work, out)):
             raise ValueError("choose 8 to 512 body pixels and a new folder outside work and delivery")
@@ -295,6 +299,8 @@ def audit(source: Path, work: Path, out: Path, *, only=None, measure=False, cont
         if only and name not in only:
             continue
         program = read(member["program"])
+        if production:
+            program = profile.apply(name, program)
         if not program.sheets:
             continue
         _inside(out, member["to"])

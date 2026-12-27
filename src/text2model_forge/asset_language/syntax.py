@@ -433,6 +433,10 @@ def parse(text: str) -> Program:
                 if len(values) != 3 or name in parts[who].landmarks:
                     raise ValueError("expected landmark PART NAME OUT UP FORWARD once, as fractions of the height")
                 parts[who].landmarks[name] = tuple(map(float, values))
+            elif op in ("free_arms", "fit_grip"):
+                if len(args) != 1 or getattr(parts[args[0]], op):
+                    raise ValueError(f"expected {op} PART once")
+                setattr(parts[args[0]], op, True)
             elif op == "drape":
                 who, *words = args
                 if parts[who].drape or len(words) % 2 or set(words[::2]) - {"waist", "hem"}:
@@ -739,6 +743,9 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
         if s := part.sculpt:
             rows.append(line("sculpt", part.id, s.size, s.looks, "seed", s.seed, "grip", s.grip, "roll", s.roll, *(("deep", s.deep) if s.deep else ()), *(("back", s.back) if s.back else ()), *(("way", s.way) if s.way else ())))
             rows.extend(line("landmark", part.id, name, *at) for name, at in part.landmarks.items())
+        for flag in ("free_arms", "fit_grip"):
+            if getattr(part, flag):
+                rows.append(line(flag, part.id))
         if part.drape:
             rows.append(line("drape", part.id, *(w for name, at in part.drape for w in (name, at) if at is not None)))
         if s := part.picture:
