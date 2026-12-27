@@ -254,7 +254,6 @@ namespace Text2ModelForge
         /// </summary>
         public static void Slice(IReadOnlyList<Figure> figures, Settings settings)
         {
-            // Every asset that changes on its own costs Unity a refresh of the whole project, so they go in together.
             Together(() =>
             {
                 foreach (var figure in figures)
@@ -309,6 +308,7 @@ namespace Text2ModelForge
                 var folder = folderOf(figure);
                 EnsureFolder(folder);
                 stale.AddRange(Directory.GetFiles(FilePath(folder), "*.anim").Select(file => folder + "/" + Path.GetFileName(file)));
+                stale.AddRange(Directory.GetFiles(FilePath(folder), figure.asset + ".controller").Select(file => folder + "/" + Path.GetFileName(file)));
             }
 
             var kept = new List<string>();
@@ -334,12 +334,20 @@ namespace Text2ModelForge
                 }
             });
 
+            Together(() =>
+            {
+                foreach (var figure in figures)
+                {
+                    AssetDatabase.CreateAsset(new AnimatorController(), ControllerPath(folderOf(figure), figure));
+                }
+            });
+
+            // A layer and a state go into the file of their controller, which Unity knows only now.
             foreach (var figure in figures)
             {
                 var folder = folderOf(figure);
-                var path = folder + "/" + figure.asset + ".controller";
-                AssetDatabase.DeleteAsset(path);
-                figure.controller = AnimatorController.CreateAnimatorControllerAtPath(path);
+                figure.controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerPath(folder, figure));
+                figure.controller.AddLayer("Base Layer");
                 var machine = figure.controller.layers[0].stateMachine;
                 foreach (var wanted in figure.states)
                 {
@@ -389,6 +397,11 @@ namespace Text2ModelForge
         private static string ClipPath(string folder, State state)
         {
             return folder + "/" + state.name + ".anim";
+        }
+
+        private static string ControllerPath(string folder, Figure figure)
+        {
+            return folder + "/" + figure.asset + ".controller";
         }
 
         private static TextureImporter ImporterOf(string path)
@@ -518,7 +531,11 @@ namespace Text2ModelForge
         }
 #pragma warning restore CS0618
 
-        private static void Together(Action changes)
+        /// <summary>
+        /// Several changes of assets as one. Every asset that changes on its own costs Unity a refresh of the whole
+        /// project. What is made in here can be loaded only when it is over.
+        /// </summary>
+        public static void Together(Action changes)
         {
             AssetDatabase.StartAssetEditing();
             try
