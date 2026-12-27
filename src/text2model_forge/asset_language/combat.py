@@ -26,6 +26,8 @@ PLATE_REACH = 0.61  # arm length of the kit's plate body in metres, which the ha
 CONTACT = {"throw": 0.46, "sling": 0.52, "slash": 0.40, "chop": 0.44, "smash": 0.46, "flurry": 0.36, "thrust": 0.42, "bash": 0.40, "sweep": 0.50, "slam": 0.56, "leap": 0.62,
            "skewer": 0.42, "impale": 0.56, "cleave": 0.43, "cast": 0.46, "invoke": 0.52, "roar": 0.46,
            "shoot": 0.60, "power": 0.68, "block": 0.30, "parry": 0.30, "hit": 0.20, "stagger": 0.08, "fall": 0.70}
+# What is thrown is gone from the contact on. From this fraction of the phase the hand has taken the next one from the belt.
+TAKEN = 0.86
 STYLE = {"sword": "slash", "flamberge": "slash", "dagger": "slash", "mace": "chop", "club": "chop", "axe": "smash", "maul": "smash"}
 # Attacks a program can name on a phase, the action they belong to and a part they need.
 STRIKES = {
@@ -89,15 +91,17 @@ SCORES = {
         (0.50, dict(right=(0.50, -0.42, 0.52), aim=(0.95, -0.35, 0.25), left=(0.50, -0.42, -0.22), turn=0.74, lean=0.24, sink=0.22, ahead=0.36)),
         (0.66, dict(right=(0.42, -0.45, 0.50), aim=(0.85, -0.40, 0.30), turn=0.62, lean=0.18, sink=0.18, ahead=0.30, lf=(0.1, 0.56, 0), rf=(0.1, -0.34, 0))),
     ],
-    # Load behind the shoulder, release at shoulder height, then follow through across the chest.
+    # Load behind the shoulder with the free hand on the target, send it off with the arm at full length, and let the arm swing
+    # out with the palm down. Then the hand goes to the chest for the next one.
     "throw": [
-        (.22, dict(right=(-.54, .42, -.36), aim=(.04, .75, -.66), left=(.31, -.15, .74),
-                   turn=-.54, lean=-.14, ahead=-.10, rf=(.10, -.28, 0), lf=(.08, .12, .12))),
-        (.36, dict(right=(-.45, .58, .16), aim=(.02, .97, .22), turn=-.22, lean=.02, lf=(.08, .50, .06))),
-        (.46, dict(right=(-.22, .23, .97), aim=(0, .14, .99), left=(.43, -.29, -.19),
-                   turn=.32, lean=.20, ahead=.31, sink=.10, lf=(.08, .54, 0), rf=(.10, -.31, 0))),
-        (.61, dict(right=(.17, -.37, .73), aim=(.26, -.46, .85), turn=.54, lean=.36, sink=.18, ahead=.34)),
-        (.76, dict(right=(.03, -.42, .52), aim=(.11, -.58, .80), turn=.30, lean=.16, ahead=.22)),
+        (.22, dict(right=(-.66, .46, -.44), aim=(-.10, .62, -.78), left=(.22, .06, .86),
+                   turn=-.72, lean=-.20, sink=.08, ahead=-.12, rf=(.10, -.30, 0), lf=(.08, .14, .14))),
+        (.36, dict(right=(-.50, .66, .10), aim=(-.02, .90, -.40), turn=-.30, lean=.02, lf=(.08, .50, .06))),
+        (.46, dict(right=(-.30, .34, .94), aim=(.35, .70, .62), left=(.50, -.34, -.10),
+                   turn=.36, lean=.24, ahead=.34, sink=.12, lf=(.08, .58, 0), rf=(.10, -.33, 0))),
+        (.58, dict(right=(-.24, -.12, .97), aim=(.90, .25, .36), turn=.52, lean=.40, sink=.20, ahead=.38)),
+        (.70, dict(right=(-.30, -.44, .72), aim=(.92, -.05, .38), turn=.34, lean=.28, sink=.16, ahead=.32, lf=(.08, .58, 0), rf=(.10, -.33, 0))),
+        (.86, dict(right=(-.02, -.30, .40), aim=(.55, .82, .15), left=(.44, -.42, .20), turn=-.10, lean=.06, ahead=.10)),
     ],
     # Keep the launcher in the hand. The payload leaves the far end at the top of the forward arc.
     "sling": [
@@ -859,6 +863,8 @@ def pose(actor, action, u, seconds, start, cycles=0, strike=None):
                 on = np.asarray(hand, float) + upright_to(aim) @ (0, 0, nock * b.gear) / actor.reach
                 taken = _smooth((u - start_draw + 0.10) / 0.10)
                 targets["right"] = (targets["right"][0] + taken * (on - targets["right"][0]), targets["right"][1])
+        if name == "throw":
+            out["weapon", "scale"] = np.full(3, 0.001 if actor.contact[name] <= u + 1e-6 and u < TAKEN else 1.0)
 
     # Lying down is one straight line. Everything else coils and leans from the waist.
     share = (0.95, 0.95, 0.95) if name == "fall" else (0.42, 0.45, 0.5)

@@ -47,7 +47,10 @@ def test_release_is_authored_and_timed(strike, origin):
     p = parse(BASE + "kit armour\n" + VIEWS + f"strike cut {strike}\n")
     _, report = packing.compiled(p)
     phase = next(s for s in report["intervals"] if s["phase"] == "cut")
-    assert phase["release"] == {"part": "weapon", "origin": origin, "detach": strike == "throw"}
+    back = phase["release"].get("back_s")
+    assert phase["release"] == {"part": "weapon", "origin": origin, "detach": strike == "throw", **({"back_s": back} if back else {})}
+    # Who has thrown takes the next one before the phase ends, so that nothing appears in the hand of somebody who stands.
+    assert (back is not None and phase["contact_s"] < back < phase["end_s"]) == (strike == "throw")
     attack = next(s for s in spriting.plan(p, report) if s["name"] == "attack")
     assert attack["release"] == phase["release"]
     assert attack["times"][4] == pytest.approx(phase["contact_s"])

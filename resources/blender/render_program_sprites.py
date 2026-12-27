@@ -524,7 +524,7 @@ def main(folder):
             show(moment)
             # Forward is -Y after import. An action on the spot keeps its own lunge and stagger.
             ground.location = (0.0, -hips().y if sheet["travel"] else sheet["start_z"], 0.0)
-            detached = release and release["detach"] and index >= sheet["contact"]
+            detached = release and release["detach"] and index >= sheet["contact"] and moment < release["back_s"]
             if release:
                 weapon[0].hide_render = bool(detached)
             pictures = [stage.shoot(path)]

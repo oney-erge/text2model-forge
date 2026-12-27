@@ -671,7 +671,7 @@ An asset can set `target`, `style`, `free_arms`, `fit_grips` and `strikes`. The 
 
 The same fitting and motion choices work in a program as `free_arms body`, `fit_grip weapon` and `strike cast throw`. Use `free_arms` for a body without a drape. Inspect the shoulder, cuff and torso at full reach even if the binding now succeeds. Fitting requires a shaft through the fist with room on both sides. Check the taper, texture and grip after fitting a weapon or offhand.
 
-Both `throw` and `sling` require a weapon and a contact frame on each associated sheet. A throw hides the weapon from contact onward and launches from the grip. A sling keeps the launcher and launches from its tip. Sprites expose `release` and `launch_m`. The game supplies the projectile. For 3D playback read `release` from the model clip or GLB animation extras. At clip-relative `time_s`, launch from `origin` and hide the part if `detach` is true. Restore its visibility when replaying.
+Both `throw` and `sling` require a weapon and a contact frame on each associated sheet. A throw hides the weapon from contact onward and launches from the grip. At `back_s` the hand has taken the next one from the belt, so nothing appears in the hand of a figure at rest. A hand with fingers is open in between. A sling keeps the launcher and launches from its tip. Sprites expose `release` and `launch_m`. The game supplies the projectile. For 3D playback read `release` from the model clip or GLB animation extras. At clip-relative `time_s`, launch from `origin` and hide the part until `back_s` if `detach` is true. Restore its visibility when replaying.
 
 #### Illustration references
 

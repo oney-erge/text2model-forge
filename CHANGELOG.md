@@ -47,6 +47,9 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **A throw reads as a throw.** `strike ... throw` now loads behind the shoulder with the free hand on the target, lets go with the arm
+  at full length and swings out. A hand with fingers opens as the weapon leaves it. Before, a closed fist went on without a weapon
+  and the weapon was back in it the moment the figure stood still. Now the hand takes the next one from the belt first (`back_s`).
 - **Hands that hold.** `hands with fingers` gives a sculpted figure hands with four fingers and a thumb in place of the fists it was
   drawn with, in the same size and with the skin or glove that was drawn, closed around the shaft of what it holds. A fist drawn in steel becomes a
   gauntlet of plates. A weapon finds its own shaft, thickness and edge and lies in the fist the right way round. Every blow lands with

@@ -45,7 +45,9 @@ ABOVE, BELOW = 1.0, 9.0  # finger's breadths of it above the wrist and beyond
 BENT = {
     "hook": np.radians([(12, 92, 48), (12, 92, 48), (14, 92, 48), (60, 95, 50)]),
     "rest": np.radians([(26, 34, 20), (32, 40, 22), (38, 46, 24), (44, 50, 26)]),
+    "open": np.radians([(2, 10, 6), (5, 12, 8), (9, 14, 9), (14, 18, 10)]),
 }
+EMPTY = ("rest", "open")
 
 
 def _bent(start, lengths, turns):
@@ -92,7 +94,8 @@ class Shape:
 
 
 def shape(kind: str, radius: float = 0.0, plated: bool = False) -> Shape:
-    """A hand closed around a shaft (`grip`), with a bowstring in its bent fingers (`hook`), or empty (`rest`)."""
+    """A hand closed around a shaft (`grip`), with a bowstring in its bent fingers (`hook`), hanging empty (`rest`), or
+    stretched out behind what it has just let go (`open`)."""
     knuckles = KNUCKLE.copy()
     middle = np.array([PALM + radius, 0.0, 3.0 + 0.12 * min(radius, 1.5)])
     if kind == "grip":
@@ -107,6 +110,8 @@ def shape(kind: str, radius: float = 0.0, plated: bool = False) -> Shape:
 
 def _thumb(kind, chains, middle, radius):
     base = np.array([0.42, 0.55, 1.05])
+    if kind == "open":
+        return np.array([base, (0.95, 2.05, 2.3), (1.2, 2.95, 3.4), (1.25, 3.45, 4.35)])
     if kind == "rest":
         return np.array([base, (0.95, 1.75, 2.55), (1.25, 2.0, 3.95), (1.3, 1.85, 5.0)])
     if kind == "hook":
@@ -980,7 +985,7 @@ def taken(program, props, pitch):
     strikes = [combat.score(SimpleNamespace(shapes={p.id: p.shape for p in program.parts}, strikes={**combat.STRIKES, **{a.id: ("swing", None) for a in program.attacks}}), "swing", p.strike)
                for p in program.phases if p.action == "swing"]
     empty = {"grip": thin} if not grips and set(strikes) - combat.ONE_HANDED else {"rest": 0.0}
-    right = {"grip": grips["weapon"].radius} if "weapon" in grips else {"rest": 0.0, "hook": 0.0} if "bow" in grips else empty
+    right = {**({"open": 0.0} if "throw" in strikes else {}), "grip": grips["weapon"].radius} if "weapon" in grips else {"rest": 0.0, "hook": 0.0} if "bow" in grips else empty
     if other := next((grips[slot] for slot in ("bow", "offhand") if slot in grips), None):
         left = {"grip": other.radius}
     elif "shield" in props:
@@ -1201,6 +1206,7 @@ def solve(scene, task: Task, limits: Limits, poses, clock, blows, report):
         return place + _fading(spot - place, much), axes[..., 1] + _fading(along - axes[..., 1], much)
 
     helps, gap, turned_in, shifts = nothing, nothing[:0], {}, {}
+    thrown = np.array([pose.get(("weapon", "scale"), (1.0,))[0] < 0.5 for pose in poses], float)
     if task.hands["left"] == "bow":
         start = task.gear * combat.BOW_TIP[1]
         nock = task.gear * np.array([pose["arrow", "translation"][2] for pose in poses], float)
@@ -1223,7 +1229,8 @@ def solve(scene, task: Task, limits: Limits, poses, clock, blows, report):
         gap = np.linalg.norm(things["right"][0] - string, axis=1)[helps > 0.99]
     else:
         _, spot, axes = asked["right"]
-        close("right", spot, axes[..., 1], nothing + (task.hands["right"] is not None))
+        # A hand that has thrown its weapon stretches out, until it holds the next one.
+        close("right", spot, axes[..., 1], (nothing + (task.hands["right"] is not None)) * (1 - _even(thrown, 1.5)))
         if task.hands["left"] is None and task.hands["right"]:
             shaft, apart = axes[..., 1], meant["left"] - meant["right"]
             at = _dot(apart, shaft)
@@ -1263,11 +1270,12 @@ def solve(scene, task: Task, limits: Limits, poses, clock, blows, report):
         upper = np.stack([frame[..., 0], way, np.cross(frame[..., 0], way)], axis=-1)
         turned |= {"arm_" + side: upper, "forearm_" + side: np.swapaxes(upper, 1, 2) @ frame, "hand_" + side: np.swapaxes(frame, 1, 2) @ hand}
     turned = {name: Rotation.from_matrix(value).as_quat() for name, value in turned.items()}
-    changing = [(f"{kind}_{side}", kind != "rest") for kind in ("grip", "hook", "rest") for side, _ in SIDES if f"{kind}_{side}" in scene.ids]
+    changing = [(kind, side) for kind in ("grip", "hook", *EMPTY) for side, _ in SIDES if f"{kind}_{side}" in scene.ids]
     for i, pose in enumerate(poses):
         pose.update({(name, "rotation"): values[i] for name, values in turned.items()})
         closed = helps[i] > 0.5
-        pose.update({(name, "scale"): np.full(3, 1.0 if closed == holds else 0.001) for name, holds in changing})
+        full = {"left": closed, "right": thrown[i] < 0.5 if "open_right" in scene.ids else closed}
+        pose.update({(f"{kind}_{side}", "scale"): np.full(3, 1.0 if full[side] == (kind not in EMPTY) else 0.001) for kind, side in changing})
         if task.hands["left"] == "bow":
             combat._string(pose, None, nock[i] / task.gear, loaded[i])
             # The arrow lies beside the bow with its end on the string. Without a hand on it, it would hang in the air.
