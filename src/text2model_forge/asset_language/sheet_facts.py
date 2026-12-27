@@ -173,6 +173,8 @@ def found(sheets: Sequence[dict], settings) -> list[tuple[str, dict, int]]:
                 # One frame can be most of an action: the pose after a blow is held, and it is one picture now.
                 held = f", for {sum(sheet['seconds'][i] for i in gone):.2f} of {sum(sheet['seconds']):.2f} seconds" if sheet.get("seconds") else ""
                 said.append((f"the {part['part']} is hidden in {_rows(gone)}{held}", gone[len(gone) // 2], 0.0))
+        if sheet.get("streak") == 0:
+            said.append(("no frame shows the streak of the blade", sheet.get("contact") or 0, 0.0))
         if sheet["largest_step"] > jump:
             said.append((f"the figure jumps into frame {sheet['largest_step_at']}", sheet["largest_step_at"], sheet["largest_step"]))
         if sheet["equal_frames"] > 1:

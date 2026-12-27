@@ -435,6 +435,22 @@ def test_a_blade_leaves_a_streak_without_an_outline(tmp_path, blender):
     yellow = (np.abs(pixels - (255, 220, 120, 128)).max(axis=2) < 6)
     shown = {i for i, (x, y, width, height, *_) in enumerate(cell.values() for cell in attack["cells"]) if yellow[y:y + height, x:x + width].any()}
     assert shown == {4} and yellow.sum() > 10
+    # It ends with the blow: the way back to where the hand was leaves none.
+    blow, swing = next(i for i in report["intervals"] if i.get("strike")), next(s["swing"] for s in job["sheets"] if "swing" in s)
+    assert swing[0] == blow["start_s"] and blow["contact_s"] < swing[1] < blow["end_s"]
+
+
+def test_a_streak_that_no_frame_shows_is_told(tmp_path, blender, monkeypatch):
+    """Every blade of a whole game was meant to leave a streak, and none did for days, because nothing said so."""
+    program = parse(BASE + "trail #FFDC78 seconds 0.12\n" + VIEWS)
+    data, report = biped.preview(program)
+    told = "attack, all directions: no frame shows the streak of the blade"
+    spriting.sprites(program, data, report, tmp_path / "s", blender="blender")
+    made = json.loads((tmp_path / "s" / "sprites.json").read_text())
+    assert {s["sheet"]: s.get("streak") for s in made["sheets"]} == {"idle": None, "walk": None, "attack": 1, "death": None} and told not in made["faults"]
+    monkeypatch.setitem(globals(), "FAKE", FAKE.replace('if "swing" in sheet and', "if False and"))
+    spriting.sprites(program, data, report, tmp_path / "t", blender="blender")
+    assert told in json.loads((tmp_path / "t" / "sprites.json").read_text())["faults"]
 
 
 def test_one_sheet_can_have_a_camera_of_its_own(tmp_path, blender):

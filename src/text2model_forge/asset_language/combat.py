@@ -688,18 +688,29 @@ def _channels(actor, keys):
     }
 
 
+def _tempered(actor, name, u):
+    """How far a blow has come at this part of its time. A heavy hand draws back slowly and then falls, and the moment in which it lands stays."""
+    weight, lands = actor.temper.weight, actor.contact[name]
+    slow = 2 ** ((0.55 if weight > 0 else 0.3) * weight)
+    if u < lands:
+        return lands * (u / lands) ** slow
+    rest = (u - lands) / (1 - lands)
+    return lands + (1 - lands) * (rest + rest ** slow) / 2
+
+
+def goes_back(actor, name) -> float:
+    """The part of its time at which a blow is over and the hand goes back to where it was: after the last pose of the blow."""
+    last, times = actor.scores[name][-1][0], np.linspace(actor.contact[name], 1.0, 201)
+    return float(np.interp(last, [_tempered(actor, name, u) for u in times], times))
+
+
 def _swept(actor, name, u):
     keys = _channels(actor, actor.scores[name])
     if actor.strikes.get(name, ("",))[0] != "swing":
         return {channel: _at(channel, *track, u) for channel, track in keys.items()}
     # The same attack from another hand. The moment and the direction of the blow stay, the way to it changes.
-    weight, fury, lands = actor.temper.weight, actor.temper.fury, actor.contact[name]
-    slow = 2 ** ((0.55 if weight > 0 else 0.3) * weight)
-    if u < lands:
-        u = lands * (u / lands) ** slow
-    else:
-        rest = (u - lands) / (1 - lands)
-        u = lands + (1 - lands) * (rest + rest ** slow) / 2
+    weight, fury = actor.temper.weight, actor.temper.fury
+    u = _tempered(actor, name, u)
     more = {"turn": 1 + 0.35 * fury, "lean": 1 + 0.3 * weight + 0.2 * fury, "sink": 1 + 0.35 * weight, "ahead": 1 + 0.12 * fury}
     now = {channel: _at(channel, *track, u) * more.get(channel, 1.0) for channel, track in keys.items()}
     for side in ("right", "left"):

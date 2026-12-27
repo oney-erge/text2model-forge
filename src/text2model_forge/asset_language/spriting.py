@@ -92,8 +92,8 @@ def plan(program: Program, report: dict) -> list[dict]:
             raise ValueError(f"{sheet.id} asks for a contact frame, but {sheet.phase} strikes nothing")
         if phase.get("release") and sheet.contact is None:
             raise ValueError(f"{sheet.id} needs a contact frame for its release")
-        # Only what cuts leaves a streak, and only while it swings.
-        swing = {"swing": [phase["start_s"], phase["end_s"]]} if program.trail and phase["action"] == "swing" and not phase.get("release") else {}
+        # Only what cuts leaves a streak, and only until the blow is over: the way back leaves none.
+        swing = {"swing": [phase["start_s"], phase["goes_back_s"]]} if program.trail and phase["action"] == "swing" and not phase.get("release") else {}
         out.append({
             **({"release": phase["release"]} if phase.get("release") else {}),
             **swing, "name": sheet.id, "action": phase["action"], "times": times(phase, sheet), "spans": spans(phase, sheet), "travel": phase["action"] in TRAVEL,
@@ -321,6 +321,8 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
             "seconds": seconds(len(frames), entry["fps"], entry["contact"], seen.get("lasts", {}).get(entry["name"]), settings.get("sprites.shortest")),
             **({"contact": entry["contact"]} if entry["contact"] is not None else {}), **({"pixels_per_metre": camera.pixels, "elevation": camera.elevation} if entry["name"] in own else {}),
             **({"release": entry["release"]} if "release" in entry else {}),
+            # In how many frames the blade leaves its streak.
+            **({"streak": sum(len(pictures) > 1 for pictures in seen["frames"][entry["name"]])} if "swing" in entry else {}),
             **facts, "cells": [dict(zip(CELL, cell)) for cell in facts["cells"]], **{key: seen[key][entry["name"]][turn] for key in ("launch_m", "tip_m") if entry["name"] in seen.get(key, {})},
             **({"seen": covered} if covered else {}),
         }

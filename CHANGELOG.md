@@ -17,6 +17,12 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Fixed
 
+- **No blade left its streak.** Since a sheet can have a camera of its own, the way of the blade was measured before the figure stood in
+  the scene. Blender does not move what is not in the scene, so every blade counted as still and `trail` drew nothing. The figure stands
+  there now while its way is measured. `sprites.json` says in how many frames a sheet shows its streak (`streak`), and none at all is a
+  sentence under `faults`.
+- **The way back after a blow no longer leaves a streak.** A streak ends with the last pose of the blow (`goes_back_s` in the report), and
+  its light falls off faster with the pace of the blade.
 - **The front of a skirt hung behind the legs of someone who stands with bent knees.** The cloth began on a body that had bent its knees
   already, so its front started inside the thighs and was pushed out at the wrong side. It begins as it was drawn now, and the body takes
   its first pose in it.
