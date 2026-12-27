@@ -199,10 +199,14 @@ class Trail:
     def follow(self, sheets, ground):
         """Where every blade goes in every attack. The figure is hidden meanwhile, because only its bones matter here."""
         self.paths = {}
+        # No copy shows the figure yet, and Blender moves only what stands in the scene.
+        home = bpy.context.scene.collection.children
+        home.link(self.figure)
         for sheet in sheets:
             if sheet.get("swing"):
                 ground.location = (0.0, sheet["start_z"], 0.0)
                 self.paths[sheet["name"]] = self.path(sheet)
+        home.unlink(self.figure)
         # Fast means fast for this figure, and for as long as a streak hangs in the air. A sword drawn back behind a shield
         # is slow beside its own cut, and a jerk of one frame does not make the cut look slow.
         top = max((sum(pace[i:i + self.STEPS]) for found in self.paths.values() for *_, pace in found for i in range(len(pace))), default=0.0)
@@ -228,15 +232,15 @@ class Trail:
         """The strips that hang in the air at this moment, or nothing while the blades are slow."""
         points, faces, shades = [], [], []
         for start, step, path, pace in self.paths.get(sheet["name"], []):
-            last = min(len(path) - 1, round((time - start) / step))
-            rows = [i for i in range(last - self.STEPS, last + 1) if i >= 0]
+            last = round((time - start) / step)
+            rows = [i for i in range(last - self.STEPS, last + 1) if 0 <= i < len(path)]
             if len(rows) < 2:
                 continue
             base = len(points)
             for i in rows:
                 fresh = 1 - (last - i) / self.STEPS
                 points.extend(path[i])
-                shades.extend((0.0, self.look["strength"] * fresh * min(1.0, pace[i] / self.top) ** 2))
+                shades.extend((0.0, self.look["strength"] * fresh * min(1.0, pace[i] / self.top) ** 4))
             faces.extend((base + 2 * k, base + 2 * k + 1, base + 2 * k + 3, base + 2 * k + 2) for k in range(len(rows) - 1))
         if max(shades, default=0.0) < 0.02:
             return None
