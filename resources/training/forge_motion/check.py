@@ -52,6 +52,8 @@ KICK_LEGS = 0.8                                                                 
 CLIMB_LEGS = 0.5                                                                  # how far the hips go up in a climb of a few seconds, in lengths of the leg
 DANCE_LEGS = 0.45                                                                 # how far each foot of a dance goes in a second, in lengths of the leg
 WAVES = 0.43                                                                      # the share of a usual wave in which one hand is up and away from the other
+ONE_KNEE_H = 0.15             # on one knee, the other is this much higher (body heights): the middle of 270 recorded windows is 0.155
+AROUND_DEG = 20.0             # who turns around ends up facing back, within so much
 STANDS, BENT = 0.95, 0.65                                                         # the hips' height over the feet, in lengths of the leg: standing, and bent as deep as a fall may begin
 LIMBS = ("upper_arm", "lower_arm", "hand", "thigh", "calf", "foot", "front_", "back_", "leg_", "wing")
 
@@ -202,15 +204,16 @@ def check(spec: ArticulationSpec, clip: MotionClip, action: str | None = None) -
 def unclear(spec: ArticulationSpec, action: str, prompt: str, clip: MotionClip) -> float:
     """0 for a clip that shows its action as clearly as the usual recording of it, up to 0.9 for one that hardly does.
 
-    Read for a person's kick, climb, dance, fall and wave. The rule passes a kick that is fast, so the first of eight tries was handed over
+    Read for a person's kick, climb, dance, fall, wave, turn and for a kneel on one knee. The rule passes a kick that is fast, so the first of eight tries was handed over
     with the foot 0.42 to 0.66 of a leg up while others of the eight reached 1.0 to 1.4. Half of 665 recorded kicks reach 0.8. A kick
     that is asked to be low, or at a ball, is left alone. No rule reads a climb: three of eight tries go down, as half of the recordings
     do, and one of those was handed over for "climbs a ladder". No rule reads a dance either, and the first try was the stillest of the
     eight; three quarters of 400 recorded dances move each foot 0.45 of a leg a second. A fall began with bent knees, and recorded ones
     begin standing. The wave handed over folded both hands at the chest for 1.3 of its 4 seconds, while another of the eight waved
-    for 2.4; half of 998 recorded waves hold one hand up and away from the other for 1.7 (all 26 December)."""
+    for 2.4; half of 998 recorded waves hold one hand up and away from the other for 1.7. A knight asked to kneel on one knee went down on both, though
+    others of its eight tries did as asked, and "turns around" stopped at 141 degrees (all 26 December)."""
     at = {joint.semantic: n for n, joint in enumerate(spec.joints)}
-    if (spec.family != "humanoid" or action not in ("kick", "climb", "dance", "fall", "die", "wave")
+    if (spec.family != "humanoid" or action not in ("kick", "climb", "dance", "fall", "die", "wave", "crouch", "turn")
             or not {"pelvis", "thigh_l", "thigh_r", "foot_l", "foot_r"} <= set(at)):
         return 0.0
     words, places = prompt.lower(), joint_positions(clip_world(spec, clip))
@@ -222,6 +225,19 @@ def unclear(spec: ArticulationSpec, action: str, prompt: str, clip: MotionClip) 
         raised = up[:, [at["hand_l"], at["hand_r"]]].max(axis=1) > up[:, [at["upper_arm_l"], at["upper_arm_r"]]].mean(axis=1)
         apart = np.linalg.norm(places[:, at["hand_l"]] - places[:, at["hand_r"]], axis=1) > leg / 3
         return 0.9 * max(0.0, 1.0 - float((raised & apart).mean()) / WAVES)
+    if action == "turn":
+        if not re.search(r"\baround\b|\bback\b", words) or len(places) < 2:
+            return 0.0
+        across = places[:, at["thigh_l"], :2] - places[:, at["thigh_r"], :2]
+        way = np.degrees(np.unwrap(np.arctan2(across[:, 1], across[:, 0])))
+        off = abs(abs(float(way[-1] - way[0])) - 180.0) - AROUND_DEG             # too little or too much
+        return 0.9 * min(1.0, max(0.0, off / (180.0 - AROUND_DEG)))
+    if action == "crouch":
+        if not re.search(r"\bone knee\b|\ba knee\b", words) or not {"calf_l", "calf_r"} <= set(at):
+            return 0.0
+        knees = np.sort(up[:, [at["calf_l"], at["calf_r"]]], axis=1) / (standing_height(spec) or 1.0)
+        end = knees[-max(len(knees) // 3, 1):]                              # where it has come to: the last third
+        return 0.9 * min(1.0, max(0.0, 1.0 - float(np.median(end[:, 1] - end[:, 0])) / ONE_KNEE_H))
     if action == "climb":
         way = -1 if re.search(r"\b(down|descend\w*)\b", words) and not re.search(r"\bup\b", words) else 1
         tenth = max(len(up) // 10, 1)
