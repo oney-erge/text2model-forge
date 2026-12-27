@@ -774,7 +774,7 @@ def draped(scene, spec, joints: Joints, bind, vertices, coat, order, weights, ow
     coat, vertices, source = drape.closed(coat, vertices, glued)
     order, weights, owner = order[source], weights[source], owner[source]
     held = (owner > 0).astype(float)
-    found = drape.find(vertices, joints, held, resolve_settings().get("drape"), spec.waist, spec.hem)
+    found = drape.find(vertices, joints, held, resolve_settings().get("drape"), spec.waist, spec.hem, spec.strips)
     every = np.zeros((len(vertices), len(BONES)))
     np.add.at(every, (np.arange(len(vertices))[:, None], order), weights)
     legs = every[:, [BONES.index(name) for name in drape.CARRY]]

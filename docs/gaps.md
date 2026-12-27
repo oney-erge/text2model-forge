@@ -574,6 +574,16 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Why it matters little so far:** seen from the front, at the size of a figure in a game, the pot covers a few pixels and the shot starts at the same place.
 - **Suggested:** let a program name the load as its own part on the launcher, such as `part load rigid_held weapon tip`, drawn or built on its own. `release` then names that part, which leaves at the contact and is back at `back_s`, by the rule a thrown weapon already follows.
 
+### G75. The cloth took the skin of bare legs along
+
+**Status: Closed for what a program says, open for finding it out.**
+
+- **Seen:** on a creature with bare legs and a loincloth the lower leg stood alone below the cloth when it crouched, and one looked into an open knee. Eight of 92 finished figures had such pieces. The list of faults named all of them ("touches the rest of it nowhere"), and the figures were still taken for good because standing and walking they are.
+- **Cause:** `drape` takes the outermost surface between waist and hem for cloth. That is the robe where there is one, and the leg where there is none.
+- **Done:** `drape body strips` for what hangs between the legs only, and `without drape` for a body that wears nothing of the kind and gets the line from another program. Code: `cloth` in `drape.py`. Test: `test_strips_leave_the_legs_their_skin`.
+- **Tried:** telling the two apart from the surface alone, by how closed the ring around each leg is and how wide. A coat that lies on the thigh gives the same numbers as a bare thigh, so the program has to say it.
+- **Still open:** an arm as thin as a bone in front of a cape can come off at the elbow when it is cut free from the cape. The list of faults names it, `without drape` avoids it.
+
 ## Running it
 
 ### G20. Setup of the small geometry model was undocumented

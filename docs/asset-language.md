@@ -264,7 +264,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `must PART "FACT"` | What a drawing of this part has to show, in one plain sentence that can be answered with yes or no. `sculpt --review` asks. |
 | `must all "FACT"` | The same for every drawing of the program. In an included file it holds for the whole set, for example that nothing modern is in it. |
 | `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest`. [A body on four legs](#a-body-on-four-legs) has `hip`, `shoulder`, `neck`, `head` and `tail`. |
-| `drape PART [waist UP] [hem UP]` | The long clothes of a sculpted body, such as a robe, a skirt or the tails of a coat, hang from its waist and swing, instead of bending with the legs. See [Long clothes](#long-clothes). |
+| `drape PART [strips] [waist UP] [hem UP]` | The long clothes of a sculpted body, such as a robe, a skirt or the tails of a coat, hang from its waist and swing, instead of bending with the legs. With `strips` only what hangs between the legs does, such as a loincloth. See [Long clothes](#long-clothes). |
 | `hands with fingers [wide SHARE]` | A sculpted figure gets hands with fingers that close around what it holds, in place of the fists it was drawn with. See [Hands that hold](#hands-that-hold). |
 | `stands on four legs` | The body is carried by four legs under a level trunk, see [A body on four legs](#a-body-on-four-legs). Every other program stands on two. |
 | `picture PART surface METRES "WORDS" [seed N]` | One material seen straight on, for ground or frames, that covers that many metres |
@@ -315,6 +315,8 @@ drape body
 ```
 
 - Waist, hem and the width of the legs are measured. `waist` and `hem` correct them, as fractions of the height.
+- Without another word the outermost surface between waist and hem is cloth. That is right for what goes around the legs. Beside a loincloth or the strip of an apron the outermost surface is the leg itself, and its skin would hang from the waist with an open knee below it. `drape body strips` takes only what hangs between the legs.
+- `without drape` leaves out a line that comes from an included file or from the program after `like`.
 - The cloth keeps the shape it was drawn in, follows the body late, is pushed out by the legs and stops at the ground. It lies on the legs of someone who falls or sits.
 - Hands that touch the robe in the drawing are grown together with it. They are cut free, and the hole is closed.
 - All of this is worked out once and recorded as turns of up to 48 more joints named `drape_COLUMN_LINK`, so a game plays the clip like any other. It takes about 10 seconds for each figure.

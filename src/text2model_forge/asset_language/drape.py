@@ -34,6 +34,7 @@ class Drape:
     legs: tuple[float, float]  # radius of a thigh and of a shin
     links: int
     rules: dict  # `drape` of the settings
+    strips: bool = False  # nothing but what hangs between the legs
     on: np.ndarray | None = None  # columns x (rows + 1) x `CARRY`: how the body and the legs would carry the cloth if it lay on them
 
     def names(self):
@@ -192,7 +193,7 @@ def closed(coat, vertices, glued):
     return replace(coat, faces=np.concatenate(faces), source=np.concatenate(source).astype(coat.source.dtype), uv=np.concatenate(uv)), np.concatenate(points), np.concatenate(made)
 
 
-def find(vertices, joints, arms, rules, waist: float | None = None, hem: float | None = None) -> Drape:
+def find(vertices, joints, arms, rules, waist: float | None = None, hem: float | None = None, strips: bool = False) -> Drape:
     """Measure the cloth between the waist and the hem. `arms` tells how much of every point belongs to an arm."""
     height = joints.height
     top = waist * height if waist else joints.hip + 0.05 * height
@@ -244,7 +245,7 @@ def find(vertices, joints, arms, rules, waist: float | None = None, hem: float |
     ys = top - np.arange(ROWS + 1)[None] / ROWS * (top - low[:, None])
     rest = np.stack([np.sin(turn)[:, None] * out, ys, middle + np.cos(turn)[:, None] * out], axis=-1)
     links = int(np.clip(round((top - low.mean()) / (rules["link"] * height)), 2, 4))
-    return Drape(float(top), middle, low, rest, (thigh, shin), links, rules)
+    return Drape(float(top), middle, low, rest, (thigh, shin), links, rules, strips)
 
 
 def share(drape: Drape, points):
@@ -260,6 +261,12 @@ def cloth(drape: Drape, joints, points, arms):
     """Which points belong to the cloth and not to a leg, an arm or a foot."""
     height, thick = joints.height, drape.rules["thick"] * joints.height
     _, down, inside = share(drape, points)
+    if drape.strips:
+        # The skin of a bare leg is as far out as the strip beside it. Taken for cloth, it would leave an open knee behind.
+        along = np.clip((joints.hip - points[:, 1]) / (joints.hip - joints.ankle[1]), 0, 1)
+        leg = drape.legs[0] + along * (drape.legs[1] - drape.legs[0])
+        between = (np.abs(points[:, 0]) < 0.8 * _axis(points, joints, 1)[0]) & (_off_leg(points, joints) > 1.15 * leg)
+        return (down > 0) & (arms < 0.5) & between & (inside < 3 * thick) & (points[:, 1] > 0.1 * height)
     outer = (down < 1.02) & (inside < thick)
     # What hangs clear of both legs is cloth wherever it lies, a fold or a strip below the hem.
     thigh, shin = drape.legs
