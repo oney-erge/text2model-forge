@@ -633,6 +633,21 @@ def _limb(vertices, faces, near, along, off, turn):
     return near & (arm <= rest)
 
 
+def _adrift(faces, gone, beyond):
+    """What has nothing left to hang on once `gone` is taken away: pieces that touched it and lie wholly `beyond` the wrists. The end of a
+    long fist lies further down than a fist is looked for, and it stayed in the air under the new hand."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    rest = faces[~gone]
+    ends = np.concatenate([rest[:, :2], rest[:, 1:]])
+    count, piece = connected_components(coo_matrix((np.ones(len(ends)), ends.T), shape=(len(beyond), len(beyond))), directed=False)
+    adrift = np.zeros(count, bool)
+    adrift[piece[faces[gone]]] = True
+    adrift[piece[~beyond]] = False
+    return ~gone & adrift[piece[faces[:, 0]]]
+
+
 def fitted(scene, size: Wrists, bind, body, kinds):
     """Take the drawn fists off a bound body and put the hands of `kinds` there: {side: {shape: radius of what it holds}}.
 
@@ -640,7 +655,7 @@ def fitted(scene, size: Wrists, bind, body, kinds):
     bones, vertices, coat, order, weights = body
     bones, pitch = list(bones), size.pitch
     vertices, weights, order = vertices.copy(), weights.astype(float).copy(), order.astype(np.int64)
-    gone, fists = np.zeros(len(coat.faces), bool), {}
+    gone, beyond, fists = np.zeros(len(coat.faces), bool), np.zeros(len(vertices), bool), {}
     texture = np.asarray(coat.image.convert("RGB"), float)
     pixels = coat.uv * (texture.shape[1], texture.shape[0]) - 0.5
     seen, places, drawn, shines = _sample(texture, *pixels.T), {}, {}, {}
@@ -656,6 +671,7 @@ def fitted(scene, size: Wrists, bind, body, kinds):
         arm = _limb(vertices, of, (along > -3 * pitch) & (along < 9 * pitch) & (off < 6 * pitch) & (share > 0.4), along, off,
                     np.arctan2(beside @ np.cross(down, turn[:, 0]), beside @ turn[:, 0]))
         fist = arm & (along > 0)
+        beyond |= (share > 0.4) & (along > 0)
         mine = fist[of]
         gone |= mine.all(axis=1)
         near = (arm & (along > -ABOVE * pitch))[of].all(axis=1)
@@ -692,6 +708,7 @@ def fitted(scene, size: Wrists, bind, body, kinds):
     longest = lambda points: np.linalg.norm(points[of] - points[of[:, [1, 2, 0]]], axis=2).max(axis=1)  # noqa: E731
     pulled = longest(vertices)
     gone |= (pulled > 1.2 * pitch) & (pulled > 2 * longest(body[1]))
+    gone |= _adrift(of, gone, beyond)
     old, painted = len(vertices), len(coat.source)
     coat, vertices, source = drape.closed(coat, vertices, gone)
     # One looks into a sleeve there, so it is dark.

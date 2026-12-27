@@ -276,9 +276,10 @@ def test_a_wide_sleeve_stays_when_the_fist_in_it_goes():
     assert holding._limb(points, faces, alone, along, off, turn)[alone].all()
 
 
-def test_nothing_of_the_drawn_fist_is_left_however_large_it_was(art, tmp_path):
+@pytest.mark.parametrize("fist", [((0.63, 0.82, -0.12), (0.63, 0.82, 0.12), 0.09), ((0.64, 0.82, 0), (0.8, 0.44, 0), 0.045)])
+def test_nothing_of_the_drawn_fist_is_left_however_large_or_long_it_was(art, tmp_path, fist):
     shutil.copytree(art / "axe", tmp_path / "ogre")
-    mesh = person(((0.63, 0.82, -0.12), (0.63, 0.82, 0.12), 0.09))
+    mesh = person(fist)
     mesh.export(tmp_path / "ogre" / "body" / "mesh.glb")
     for name, colour, side in (("front", FRONT, 1), ("back", BACK, -1)):
         silhouette(mesh, colour, side).save(tmp_path / "ogre" / "body" / f"{name}.png")

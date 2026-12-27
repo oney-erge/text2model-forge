@@ -579,7 +579,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 **Status: Closed for what a program says, open for finding it out.**
 
 - **Seen:** on a creature with bare legs and a loincloth the lower leg stood alone below the cloth when it crouched, and one looked into an open knee. Eight of 92 finished figures had such pieces. The list of faults named all of them ("touches the rest of it nowhere"), and the figures were still taken for good because standing and walking they are.
-- **Cause:** `drape` takes the outermost surface between waist and hem for cloth. That is the robe where there is one, and the leg where there is none.
+- **Cause:** `drape` takes the outermost surface between waist and hem for cloth. That is the robe where there is one, and the leg where there is none. Wide trousers under a jacket are taken in the same way.
 - **Done:** `drape body strips` for what hangs between the legs only, and `without drape` for a body that wears nothing of the kind and gets the line from another program. Code: `cloth` in `drape.py`. Test: `test_strips_leave_the_legs_their_skin`.
 - **Tried:** telling the two apart from the surface alone, by how closed the ring around each leg is and how wide. A coat that lies on the thigh gives the same numbers as a bare thigh, so the program has to say it.
 - **Still open:** an arm as thin as a bone in front of a cape can come off at the elbow when it is cut free from the cape. The list of faults names it, `without drape` avoids it.
