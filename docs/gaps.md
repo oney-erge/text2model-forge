@@ -14,7 +14,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 | Order | Gap | Why first |
 | --- | --- | --- |
-| 1 | [G9](#g9-bodies-have-no-hands-that-open-or-hold) Hands | The most visible flaw at close range |
+| 1 | [G9](#g9-bodies-have-no-hands-that-open-or-hold) Hands that point, throw or let go | Hands that hold are there, see [G73](#g73-a-weapon-was-set-into-a-lump-and-nothing-said-which-way-round) |
 | 2 | [G68](#g68-a-weapon-came-with-a-head-at-both-ends) Weapons with two heads | A fault of drawings that no measurement notices |
 | 3 | [G72](#g72-a-hand-that-touches-the-clothes-coarsens-the-whole-figure) Hands grown together with clothes | Solved for long clothes with a `drape` line, not for a short coat |
 
@@ -118,10 +118,12 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 ### G9. Bodies have no hands that open or hold
 
-**Status: Open.**
+**Status: Partly closed.**
 
 - **Seen:** the drawing asks for closed fists, because open hands came out with fused or missing fingers. The weapon's grip passes through the fist instead of being wrapped by it. No sculpted body can point, throw or let go.
-- **Suggested:** replace the generated hand with the editable hand of the character route (`anatomical_hand.py`, `grasp.py`), scaled to the measured wrist and painted from the drawing.
+- **Suggested first:** replace the generated hand with the editable hand of the character route (`anatomical_hand.py`, `grasp.py`), scaled to the measured wrist and painted from the drawing. That hand was tried: closed around a shaft its palm is as thin as paper and its thumb stands away, it takes shafts of a few sizes only and it has no posture for a string.
+- **Done:** `hands with fingers` builds hands that hold, see [G73](#g73-a-weapon-was-set-into-a-lump-and-nothing-said-which-way-round).
+- **Still open:** pointing, throwing and letting go. A hand has the shapes `grip`, `hook` and `rest` and changes from one to the other within one picture.
 
 ### G10. Joint finding was trained on ordinary people
 
@@ -549,6 +551,18 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** with a `drape` line the arms are followed from the wrist up to the armpit, slice by slice, and cut free. All four figures that were tried went from the coarser to the finer binding or kept the finer one.
 - **Still open:** figures without long clothes, such as one in a short coat, keep the coarser binding. The same cut could free their arms too, but it changes finished figures, so it needs a line or a new version of the binding.
 
+### G73. A weapon was set into a lump and nothing said which way round
+
+**Status: Closed for what is held.**
+
+- **Seen:** on the finished figures of a game, swords stood in front of a fist whose back looked the wrong way, the front hand of a pike was beside the shaft, the fist on a bow lay next to the bow, the end of an arrow stuck out below it at rest, and the hand on the string was inside the hood when the bow was drawn. [G63](#g63-a-hand-closed-on-the-air-beside-what-it-holds) had asked whether a weapon is near the hand, not whether fingers hold it.
+- **Cause:** a generated fist is one lump. `_equip` set a thing at a fixed distance in the direction of the forearm, which is in front of no palm. Nothing measured which way its edge looks or how thick it is there, so a program had to guess `roll`. The motions were made for the slim body of the kit, so in a thrust the rear hand was inside a breastplate. When a motion asked more of a wrist than a wrist can do, `_wrists` turned the weapon inside the fist to keep its aim, so the two agreed in no pose but one. The second hand was held to the same limit on its own and left the shaft with it.
+- **Change:** a Design change, with a home of its own: `holding.py`. It holds the shape of a hand, the measure of a grip and the solution of an arm that keeps a hand on a shaft. `hands with fingers` takes it in place of `_wrists` and of the fixed place in `_equip`. Those two stay for programs without the line, because every finished figure is built with them. They can go once no game needs them.
+- **Done:** the drawn fist is cut off at the narrowest place of the arm and a hand is put there, built from the bones of fingers as one surface. The arm gets narrower towards the cut, because drawn wrists are often as thick as the fist. A thing gets its axes from its own shape (`grasp`): the shaft inside the fist, how thick it is, how far it goes on, and the side that strikes. It hangs in the hand without any movement of its own. How far its edge is turned from the knuckles is chosen once for a clip, by the moments in which blows land and by what is seen from the front. For the whole clip the arms are then solved again (`solve`): the turn of the hand about the shaft and the place of the elbow are chosen together over all moments, so neither jumps, and what a wrist cannot do the weapon gives. A hand that the motion puts inside the trunk moves out of it with what it holds, as far as both arms still reach: the skin of the trunk is measured by height and direction for that. The second hand slides along the shaft to where its arm reaches. A bow is drawn until the hand meets the body. A shield is held off by its inner side without what is narrower than a hand: a loose strap had kept one shield 25 centimetres away from the arm.
+- **Checked:** a knight with sword and shield, an archer, a pikeman, a small foe with a shield and a stout one with an axe in both hands, each rendered before and after from two sides at rest, walking and striking, whole, with the hands at 420 pixels, and as large as in a game from eight sides. Fingers and thumb go around every shaft in all of them. In the thrust of the pikeman 89 of 100 points of the rear fist were inside the breastplate at the worst moment, and now 4 are. In his heavy blow it is still 44 for a moment, where the hand passes the armpit. Three programs without the line gave the same models as before, byte for byte. Tests: `test_holding.py`.
+- **What it costs:** between 3 and 9 seconds more for each figure when it is compiled. 16 became 21 for a knight, 14 became 19 for an archer, 9 became 18 for a pikeman and 13 became 20 for a stout one with an axe.
+- **Still open:** a weapon points away from where a motion asked at the moments in which it asked for a wrist that nobody has: by 36 degrees at most in the usual figure, and by up to 64 in single moments of some blows, mostly with daggers. Some of the poses in `combat.py` were made for a fist that a weapon can turn in, and that is where they have to change. At rest, for example, a sword leans 27 degrees further forward than before and looks shorter from the front. One turn of the edge serves all blows of a clip, so a figure with two different ones lands each of them up to 30 degrees off. Fingers have the colours of the drawn fist and no nails, rings or plates, so a steel gauntlet becomes a plain glove. Where a wrist is bent far, one sees between the cuff and the hand when very close. A hand is a person's hand: claws and bare bones are not built. Between holding and hanging open there is no picture in which the hand opens.
+
 ## Running it
 
 ### G20. Setup of the small geometry model was undocumented
@@ -711,7 +725,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** a bow leans over by 25 degrees to the side of the string hand in everything an archer does. It leans about the arrow, so the arrow keeps its way, and both fists lean with it. Between shots it is held low before the body and only rides the steps, like a weapon in a `stance`. Code: `CANT` and `READY_BOW` in `combat.py`, used by the poses `shoot` and `power`, by `Actor.hold` and by the strides.
 - **Checked:** all eight directions of a sculpted archer at rest, walking and shooting, side by side with those of before. The arrow points exactly ahead from the moment the string is taken until it leaves, the string hand stays on the nock, and the bow keeps 0.38 metres from the legs in the run and 0.23 in the shot. Test: `test_a_bow_leans_over_so_it_is_seen_from_the_front`.
 - **What it costs:** of the flat side of the bow a camera 30 degrees above the ground sees 21 of 100 from the front and the back, where it saw nothing. From the side of the string hand it sees 57 where it saw 87, and from the two corners beside that 34 where it saw 61. All other directions see more. At 35 degrees the front gains 8 and those corners lose 13 more.
-- **Still open:** an arrow lies on the string all the time, also at rest, although no hand holds it there.
+- **Found later and fixed:** an arrow lay on the string all the time, also at rest, although no hand held it there. With `hands with fingers` it is there only while the string is held. Without that line it stays as it was.
 
 ### G61. An effect came with the ground it stands on
 

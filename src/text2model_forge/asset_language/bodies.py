@@ -628,7 +628,7 @@ def checked(program: Program) -> dict[str, Piece]:
     if parts["body"].drape:
         raise ValueError("a drape hangs from a waist; leave out the drape line for a body on four legs")
     for unused, reason in (("stance", "a stance is how a weapon is carried"), ("temper", "temper changes the moves of a body on two legs"),
-                           ("trail", "a trail is the streak a blade leaves")):
+                           ("hands", "paws and hoofs hold nothing"), ("trail", "a trail is the streak a blade leaves")):
         if getattr(program, unused):
             raise ValueError(f"{reason}; leave out the {unused} line for a body on four legs")
     for attack in program.attacks:

@@ -295,6 +295,42 @@ def paint(vertices, faces, drawings: dict[int | tuple[int, float], Image.Image],
     return _atlas(vertices, faces, views, colour, report)
 
 
+def _cells(image, three, left, rows):
+    """Store the colours at the corners of triangles in small cells of a picture, from column `left` on. Returns the pixels of the corners."""
+    i, j = np.divmod(np.arange(len(three)), rows)
+    origin = np.column_stack([left + i * CELL, j * CELL])
+    y, x = np.mgrid[0:CELL, 0:CELL]
+    a, b = x / (CELL - 2), y / (CELL - 2)
+    block = np.clip(three[:, 0, None, None] * (1 - a - b)[None, ..., None] + three[:, 1, None, None] * a[None, ..., None]
+                    + three[:, 2, None, None] * b[None, ..., None], 0, 255)
+    # Beyond its own corners a cell repeats its nearest colour instead of running past it.
+    low, high = three.min(axis=1)[:, None, None], three.max(axis=1)[:, None, None]
+    image[origin[:, 1, None, None] + y, origin[:, 0, None, None] + x] = np.clip(block, low, high)
+    return origin[:, None] + np.array([(0.5, 0.5), (CELL - 1.5, 0.5), (0.5, CELL - 1.5)])
+
+
+def added(coat: Coat, first: int, faces, colour) -> Coat:
+    """A coat that goes on over more triangles. Their points come after the `first` ones and have a colour each."""
+    old = np.asarray(coat.image.convert("RGB"), np.float32)
+    height, width = old.shape[:2]
+    rows = height // CELL
+    more = int(np.ceil(len(faces) / rows)) * CELL
+    image = np.zeros((height, width + more, 3), np.float32)
+    image[:, :width] = old
+    spots = _cells(image, colour[faces], width, rows).reshape(-1, 2) / (width + more, height)
+    gloss = coat.gloss
+    if gloss:
+        # It shines as the rest of the figure does.
+        gloss = gloss.convert("RGB").resize((width, height))
+        wide = Image.new("RGB", (width + more, height), tuple(int(v) for v in np.median(np.asarray(gloss).reshape(-1, 3), axis=0)))
+        wide.paste(gloss, (0, 0))
+        gloss = wide
+    return replace(
+        coat, source=np.concatenate([coat.source, first + faces.ravel()]), faces=np.concatenate([coat.faces, len(coat.source) + np.arange(faces.size).reshape(-1, 3)]),
+        uv=np.concatenate([coat.uv * (width / (width + more), 1), spots]), image=Image.fromarray(np.rint(image).astype(np.uint8)), gloss=gloss,
+        report={**coat.report, "texture": [width + more, height]})
+
+
 def _atlas(vertices, faces, views, colour, report):
     trust = np.stack([v.trust[faces].min(axis=1) if v.shown is None else v.shown for v in views])
     best = trust.argmax(axis=0)
@@ -325,20 +361,9 @@ def _atlas(vertices, faces, views, colour, report):
         count += len(used)
         left += w
     if len(blank):
-        i, j = np.divmod(np.arange(len(blank)), rows)
-        origin = np.column_stack([left + i * CELL, j * CELL])
-        three = colour[faces[blank]]
-        y, x = np.mgrid[0:CELL, 0:CELL]
-        a, b = x / (CELL - 2), y / (CELL - 2)
-        block = np.clip(three[:, 0, None, None] * (1 - a - b)[None, ..., None] + three[:, 1, None, None] * a[None, ..., None]
-                        + three[:, 2, None, None] * b[None, ..., None], 0, 255)
-        # Beyond its own corners a cell repeats its nearest colour instead of running past it.
-        low, high = three.min(axis=1)[:, None, None], three.max(axis=1)[:, None, None]
-        image[origin[:, 1, None, None] + y, origin[:, 0, None, None] + x] = np.clip(block, low, high)
-        spots = np.array([(0.5, 0.5), (CELL - 1.5, 0.5), (0.5, CELL - 1.5)])
         corner[blank] = np.arange(3 * len(blank)).reshape(-1, 3) + count
         source.append(faces[blank].ravel())
-        uv.append(((origin[:, None] + spots) / (width, height)).reshape(-1, 2))
+        uv.append((_cells(image, colour[faces[blank]], left, rows) / (width, height)).reshape(-1, 2))
     source = np.concatenate(source)
     report = {**report, "drawn_faces": round(float(drawn.mean()), 4), "texture": [width, height]}
     return Coat(source, corner, np.concatenate(uv), Image.fromarray(np.rint(image).astype(np.uint8)), report)
