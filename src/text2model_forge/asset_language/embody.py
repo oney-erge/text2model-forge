@@ -920,7 +920,13 @@ def _held(scene, program, build, pitch, props, grips, kinds, parts, trunk, repor
             seats[slot] = offsets[side]
             props[slot] = holding.laid(v, grips[slot]), coat
     report["things"] = {slot: {"radius_m": round(grip.radius, 4), "moved_m": round(float(np.linalg.norm(grip.at)), 3)} for slot, grip in grips.items()}
-    task = holding.Task(slots, offsets, build.palm, pitch, {side: grips[slot].single for side, slot in slots.items() if slot in ("weapon", "offhand")}, grips["weapon"].ends if "weapon" in grips else (0.0, 0.0), shelf * build.gear, build.gear, trunk)
+    guard = None
+    if slots["left"] == "shield":
+        v, coat = props["shield"]
+        guard = holding.spread(v, coat.source[coat.faces], 1.5 * pitch)
+    blades = {side: slot for side, slot in slots.items() if slot in ("weapon", "offhand")}
+    firm = {side: holding.drawn(grips[slot]) for side, slot in blades.items()} if program.hands.firm else None
+    task = holding.Task(slots, offsets, build.palm, pitch, {side: grips[slot].single for side, slot in blades.items()}, grips["weapon"].ends if "weapon" in grips else (0.0, 0.0), shelf * build.gear, build.gear, trunk, firm, guard)
     limits = resolve_settings().get("hold")
 
     def follow(poses, intervals, clock):

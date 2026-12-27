@@ -10,7 +10,7 @@ import hashlib
 import json
 from typing import Annotated, Literal, Self
 
-from pydantic import Field, StrictFloat, TypeAdapter, field_validator, model_serializer, model_validator
+from pydantic import Field, StrictBool, StrictFloat, TypeAdapter, field_validator, model_serializer, model_validator
 
 from ..articulation.behaviour import BEHAVIOUR_PART_KIND, Behaviour, behaviour_owner
 from ..articulation.contracts import AuthoredAction, MotionPhase, MotionProgram, Part, PhaseIntent
@@ -457,6 +457,7 @@ class Hands(StrictModel):
 
     wide: Annotated[StrictFloat, Field(ge=0.04, le=0.14, allow_inf_nan=False)] | None = Field(
         None, description="How wide a fist is across its four fingers, as a fraction of the height. Measured on the body if omitted")
+    firm: StrictBool = Field(False, description="What is held does not turn in the fist: it lies as the motion turns it. Its edge goes ahead in a blow if omitted")
 
 
 class Attack(StrictModel):
@@ -814,6 +815,7 @@ class Program(StrictModel):
     light: Light | None = None
     glow: Glow | None = None
     stance: Id | None = Field(None, description="How an armed figure stands and walks. The kit's own carriage if omitted")
+    pace: Literal["even"] | None = Field(None, description="even: every sheet shows its frames at an even pace. An action that plays once has its frames where the figure moves if omitted")
     stands: Literal[4] | None = Field(None, description="How many legs carry a sculpted body. Two if omitted")
     temper: Temper | None = Field(None, description="How it moves in everything it does")
     hands: Hands | None = Field(None, description="Fingers around what a sculpted figure holds. The fists it was drawn with if omitted")
@@ -865,7 +867,7 @@ class Program(StrictModel):
             data.pop("anatomy", None)
         if not self.tracks:
             data.pop("tracks", None)
-        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "stands", "temper", "hands", "trail", "kit", "portrait", "size", "path", "look", "model", "called"):
+        for name in ("style", "setting", "dress", "tone", "light", "glow", "stance", "pace", "stands", "temper", "hands", "trail", "kit", "portrait", "size", "path", "look", "model", "called"):
             if getattr(self, name) is None:
                 data.pop(name, None)
         if not self.masks:

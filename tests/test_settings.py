@@ -320,6 +320,7 @@ def test_what_is_measured_on_a_sheet_resolves_in_every_profile():
         assert sprites["moments_between"] >= 0 and sprites["seen_points"] >= 0, profile
         # Shares of the best frame and of the usual step, and a jump is more than a usual step.
         assert 0 < sprites["hidden"] < 1 and 0 < sprites["same"] < 1 < sprites["jump"], profile
+        assert 0 <= sprites["inside"] < 0.1 and 0 < sprites["sunk"] < 1, profile
 
 
 def test_the_repair_chooser_is_a_setting():

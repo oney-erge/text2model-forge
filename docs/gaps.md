@@ -603,13 +603,33 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Cause:** a held thing is one rigid part. Joints that swing exist for cloth only ([G75](#g75-the-cloth-took-the-skin-of-bare-legs-along)), and they hang from the waist.
 - **Suggested:** a part that hangs from a point of a weapon by a chain of its own length, moved by the same rules as the cloth in `drape.py` and recorded as joint turns.
 
-### G76. A flail is one stiff piece
+### G77. The new hands changed every blow and nothing said so
+
+**Status: Closed. Checked on twelve figures beside their older sheets, not yet on a whole game.**
+
+- **Seen:** after a game took `hands with fingers`, its owner found every attack worse than before. Three things had changed at once. The weapon no longer went where the stroke sent it. A blade that came down was a line from the front and from behind, the only sides that game shows, and the head of an axe was gone for six frames. The wind-up stood for two long pictures and the swing ran through many short ones.
+- **Cause:** a wrist goes only so far, and what a motion asked beyond that the weapon gave, in a blow as much as at rest (`_held` and `solve` in `holding.py`). Measured on the reports of 269 figures of that game: 202 hold something in fingers, every one of them was more than 20 degrees off the asked line at its worst moment, 38 degrees in the middle and up to 102. The report had the number (`turned_from_the_motion_deg`) and no limit, so nothing was said. `_edge` lays the blade into the plane of the swing, which is right from the side and a line from the front. The frames followed the motion since G62.
+- **Done:** in a blow the weapon keeps the line of its stroke and its shaft leans in the fist by what the wrist could not do (`_in_a_blow`, `_leaning`). `hands with fingers firm` leaves the weapon in the fist as the motion turns it (`_as_moved`). `pace even` keeps the sheets of a program at an even pace. Tests: `test_in_a_blow_a_weapon_keeps_the_line_of_its_stroke`, `test_told_so_a_weapon_lies_in_the_fist_as_the_motion_turns_it`, `test_a_program_can_keep_every_sheet_at_an_even_pace`.
+- **Checked:** a goblin with a cleaver rendered without the new hands and at an even pace gave the sheets of the day before the hands, frame for frame, so nothing else had changed. With the three changes, five figures match those older sheets in the pose of every frame and keep the new hands: `off_the_stroke_deg` 0.0 to 0.04, `shaft_in_the_fist_deg` 39 to 52, a streak in 4 to 9 frames of each blow, and the axe head is seen through the whole chop.
+- **Still open:** a lean of 40 to 50 degrees in the fist is not what a hand does. It cannot be seen at the size of a game sprite and would be at the size of a portrait. No limit turns a large `turned_from_the_motion_deg` between two blows into a sentence.
+
+### G78. A stout figure stood in its own shield
+
+**Status: Partly closed.**
+
+- **Seen:** shields went into the body: into the chest of a guard by up to 21 cm, into the head and the shoulder of a stout man with a tall shield by 12 cm, in most frames of a walk and of a blow. Nothing measured it.
+- **Cause:** `solve` in `holding.py` left the arm of a shield as the motion had it. The motions are made for the kit's slim body. A hand was already kept outside a stouter one (`_outside`), a shield was not.
+- **Done:** `_clear` carries the shield further out, straight away from the middle of the chest, until it clears the hips, the chest and the head, by ten finger's breadths at most. The forearm keeps its slope, so the shield is not turned. `Watch.sunk` in `render_program_sprites.py` asks the points of every held part whether the body closes around them, and `faults` says where. Tests: `test_a_shield_is_carried_outside_a_body_that_is_stouter_than_the_motion_thinks`, `test_the_arm_of_a_shield_keeps_its_slope`, `test_the_manifest_says_what_was_measured`.
+- **Checked:** on four fighters, points of 48 that were in the body, at the worst frame of the walk and of the blow, before and after: 7 and 8 → 0 and 0 (a stout man with a tall shield), 6 and 9 → 1 and 1 (a guard), 1 and 3 → 0 and 0 (a footman), 1 and 0 → 0 and 0 (a goblin). Looked at as strips: the pose is the same and the shield stands beside the chest instead of in it.
+- **Still open:** the weapon arm can still go through the shield in a heavy blow (a goblin: 5 of 48 points for three frames), and a thigh can touch it in a run. Only the trunk and the head are cleared.
+
+### G79. Nothing asks a sculpted figure what the motion checker asks
 
 **Status: Open.**
 
-- **Seen:** eight drawings of a flail were good. Built as a weapon, the chain and the ball stand beside the haft in every frame, also in the middle of a blow.
-- **Cause:** a held thing is one rigid part. Joints that swing exist for cloth only ([G75](#g75-the-cloth-took-the-skin-of-bare-legs-along)), and they hang from the waist.
-- **Suggested:** a part that hangs from a point of a weapon by a chain of its own length, moved by the same rules as the cloth in `drape.py` and recorded as joint turns.
+- **Seen:** the owner of a game found the walk of some figures more awkward than before. The list of faults of a sheet could not say whether a foot slides, a limb leaps or two shins meet: it reads pictures and points on held things. `forge_motion/check.py` measures these on a clip, against what recorded motion does, and is only asked of clips of the trained motion model.
+- **Cause:** the checker reads an `ArticulationSpec` and a `MotionClip`. A sculpted figure (`embody.py`) writes its joints straight into the scene and has neither.
+- **Suggested:** hand the joints and the clip of a sculpted figure to `check` when its sheets are made, and put what it names under `faults` like the other measures. It reads joints only, so it does not take the place of the measures on held things ([G78](#g78-a-stout-figure-stood-in-its-own-shield)).
 
 ## Running it
 
