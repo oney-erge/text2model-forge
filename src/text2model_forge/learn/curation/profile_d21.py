@@ -360,7 +360,10 @@ def measure(spec: ArticulationSpec, positions: np.ndarray, h: float, fps: float)
     facing = _facing(spec, positions)
     seconds = max((len(p) - 1) / fps, 1e-9)
     steps = np.linalg.norm(np.diff(xy, axis=0), axis=1) if len(p) > 1 else np.zeros(1)
-    turn = math.degrees(math.atan2(facing0[0] * facing[-1][1] - facing0[1] * facing[-1][0], float(facing0 @ facing[-1])))
+    # Followed through every frame: from the first and last pose alone, 200 degrees to the left reads as 160 to the right, and
+    # 1,063 of 4,899 captions named the wrong side of a turn (21 December).
+    heading = np.unwrap(np.arctan2(facing[:, 1], facing[:, 0]))
+    turn = float(np.degrees(heading[-1] - heading[0]))
     # Progress along the body's own facing at each frame: a walk that curves is still a walk forward (8.3's d_f,
     # measured on D1's 2 s windows as a straight displacement, undercounts curving 4-8 s windows).
     delta = np.diff(xy, axis=0) if len(xy) > 1 else np.zeros((1, 2))

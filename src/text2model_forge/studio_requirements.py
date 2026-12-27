@@ -19,8 +19,10 @@ from .requirements import (
     Requirement,
     RequirementResult,
     body_words,
+    worn,
     build_requirements,
     current_results,
+    drawn_dressed,
     drawn_without,
     emphasis,
     has_hands,
@@ -65,7 +67,13 @@ def composed_concept_plan(run: StudioRun, stage: StudioStageState) -> ConceptPla
     must_have = without_animation_words(run.must_have_features or "")
     if carried and without_carried(must_have, carried) != without_carried(must_have, []):
         must_have = ""                                              # it is about the prop, which has its own make
-    parts.append((body_words(run.description, carried) if carried else run.description).strip().rstrip(".") + ".")
+    body = run.description
+    if carried:
+        # The same words the body spec gets (``studio_pipeline.empty_handed``): this is what the image model reads, and a
+        # body drawn from words that named no clothes came without any (19 December, twice).
+        biped = bool(run.spec) and run.spec.anatomy_family in {"humanoid", "short_biped"}
+        body = body_words(body, carried, wears=worn(body, list(run.spec.materials)) if biped else "")
+    parts.append(body.strip().rstrip(".") + ".")
     if must_have:
         parts.append(f"Must have: {must_have.rstrip('.')}.")
     brief = f"{run.description} {run.must_have_features or ''}"
@@ -139,6 +147,21 @@ def verify_repairs(run: StudioRun, stage_id: str, verdicts: dict[str, str], iter
     return settled
 
 
+
+def _with_carried(item: Requirement, requirements: list[Requirement]) -> Requirement:
+    """The one-object check of the finished file, when weapons and shields were made on their own and joined to it: it
+    failed a dwarf for "a second, detached axe" that was the one in the dwarf's hand (19 December)."""
+    if item.kind != "single":
+        return item
+    things = list(dict.fromkeys(other.subject for other in requirements
+                                if other.made_apart and other.kind in {"part", "count", "placement"}))
+    if not things:
+        return item
+    named = " and ".join(things)[:40]
+    # ``value`` is what the judge's question is written from; ``text`` is what a person reads.
+    return item.model_copy(update={"value": named,
+                                   "text": f"one character and no other object; the {named} it carries is part of it"[:160]})
+
 class RequirementsMixin:
     """Used by StudioCoordinator."""
 
@@ -188,7 +211,8 @@ class RequirementsMixin:
             requirements = [item.model_copy(update={"made_apart": True}) if is_carried(item, run.spec) else item
                             for item in requirements]
             known = {item.id for item in requirements}
-            requirements += [item for item in drawn_without(run.spec) if item.id not in known]
+            requirements += [item for item in drawn_without(run.spec) + drawn_dressed(run.description, run.spec)
+                             if item.id not in known]
         run.requirements = requirements
         corrections = [item for item in dropped if item.startswith("corrected:")]
         unverifiable = [item.text for item in requirements if item.verifier == "none"]
@@ -218,6 +242,8 @@ class RequirementsMixin:
         already answered is reused; the rest go to the visual judge with the numbers and the pictures. Use views
         of the actual delivered surface for colors and materials when D9 changes the character."""
         applicable = [item for item in run.requirements if item.applies_to(stage_id)]
+        if stage_id == "D10":
+            applicable = [_with_carried(item, run.requirements) for item in applicable]
         judge = getattr(qwen, "judge_requirements", None)
         if not applicable or not callable(judge) or run.spec is None:
             return []

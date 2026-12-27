@@ -191,6 +191,11 @@ def _equipment_placement(item: _EquipmentItem) -> tuple[str, str, str, str]:
         kind = "armor"
         socket = f"forearm_{side}.armor" if side in {"left", "right"} else "torso.mount"
         grip = "none"
+    elif kind == "shield" and item.held_in in {"left_hand", "right_hand"}:
+        # The model says where it sees the shield ("left_hand", with "strapped to the left arm" beside it); the contract carries
+        # every shield on the forearm. Left to the hand socket, a guard with only a shield failed at D0 every time, twice in T1's
+        # test set (23 December: "Qwen violated the explicit left-shield contract").
+        socket, grip = f"forearm_{side}.shield", "forearm_strap"
     return kind, side, socket, grip
 
 

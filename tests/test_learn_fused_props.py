@@ -257,3 +257,14 @@ def test_suffixed_rigify_and_neckless_rigs_can_hold_a_prop() -> None:
     assert character.vocab.tolist() == [fp.joint_vocab_index(n) for n in rigify]        # labels as Source A has them
     neckless = [n if n != "Neck" else "Collar_Ornament" for n, _, _ in SKELETON]
     assert _character(names=neckless).semantic["neck"] == 2                             # the head's parent
+
+
+def test_generated_weapons_keep_their_own_source_and_licence(tmp_path) -> None:
+    (tmp_path / "forge-generated").mkdir()
+    (tmp_path / "quaternius").mkdir()
+    for folder in ("forge-generated", "quaternius"):
+        (tmp_path / folder / "staff.obj").write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 3\nf 1 2 3\nf 1 2 4\n", encoding="utf-8")
+    props = {p.name: p for p in fp.load_props(tmp_path)}
+    made, pack = props["forge-generated/staff"], props["quaternius/staff"]
+    assert made.source == fp.GENERATED_SOURCE and "project-generated" in made.licence
+    assert pack.source == fp.QUATERNIUS_SOURCE and pack.licence == "CC0-1.0"

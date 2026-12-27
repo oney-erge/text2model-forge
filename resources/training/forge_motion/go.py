@@ -130,6 +130,35 @@ RECIPES = {
                   "class_power": 0.5, "class_cap": 5.0},
         "exam_every": 1000,
     },
+    "t1-d4c": {
+        "milestone": "M3",
+        "what": "T1 v3 on D4 v1.2: v2's recipe with mounted parts taught as body (the class could not be read from a fused "
+                "shape) and the warrior read on five point samples",
+        "dataset": "train/t1-anatomy-data-v1", "run": "train/m3-t1-d4c",
+        "train": {"kind": "t1", "steps": 4000, "batch": 32, "lr": 4e-4, "warmup": 200, "schedule": "wsd",
+                  "points": 4096, "val_every": 500, "exam_every": 1000, "log_every": 50,
+                  "class_power": 0.5, "class_cap": 5.0, "merge_mounted": True, "warrior_samples": 5},
+        "exam_every": 1000,
+    },
+    "t1-d4d": {
+        "milestone": "M3",
+        "what": "T1 v4: v3 with rough, stretched, leaning copies, like a generator's meshes",
+        "dataset": "train/t1-anatomy-data-v1", "run": "train/m3-t1-d4d",
+        "train": {"kind": "t1", "steps": 4000, "batch": 32, "lr": 4e-4, "warmup": 200, "schedule": "wsd",
+                  "points": 4096, "val_every": 500, "exam_every": 2000, "log_every": 50,
+                  "class_power": 0.5, "class_cap": 5.0, "merge_mounted": True, "warrior_samples": 5, "augment": True},
+        "exam_every": 2000,
+    },
+    "t1-d4e": {
+        "milestone": "M3",
+        "what": "T1 v5: v4 with the held weapon thinned and turned in the hand, and arms lowered, on the training copies",
+        "dataset": "train/t1-anatomy-data-v1", "run": "train/m3-t1-d4e",
+        "train": {"kind": "t1", "steps": 4000, "batch": 32, "lr": 4e-4, "warmup": 200, "schedule": "wsd",
+                  "points": 4096, "val_every": 500, "exam_every": 2000, "log_every": 50,
+                  "class_power": 0.5, "class_cap": 5.0, "merge_mounted": True, "warrior_samples": 5, "augment": True,
+                  "reposed": True},
+        "exam_every": 2000,
+    },
 }
 
 
@@ -321,8 +350,17 @@ def main() -> None:
                         help="M4: read humanoid walk, turn and wave labels from the motion (release.measured_relabel)")
     parser.add_argument("--contact-loss", type=float, default=0.0,
                         help="weight of the foot-contact term (feet on the ground stay put; M4 results, 10 December)")
+    parser.add_argument("--predict", choices=("velocity", "clean"), default="velocity",
+                        help="what T2's network outputs: the flow's velocity, or the clean motion (interim check, 21 December)")
+    parser.add_argument("--uniform-time", type=float,
+                        help="share of flow times drawn evenly, the rest from the bell curve (default: the recipe's)")
+    parser.add_argument("--time-mean", type=float, default=0.0, help="centre of the bell curve of flow times (logit)")
+    parser.add_argument("--time-sd", type=float, default=1.0, help="width of the bell curve of flow times (logit)")
+    parser.add_argument("--accel-loss", type=float, default=0.0,
+                        help="weight of the acceleration term on the clean-sample estimate (against shake)")
     parser.add_argument("--heading-root", action="store_true",
                         help="plan R2: train on heading-frame features (travel in the root's own facing frame)")
+    parser.add_argument("--action-tokens", action="store_true", help="give T2 the asked action as an input beside the sentence (actions.py)")
     parser.add_argument("--style-tokens", action="store_true", help="plan R2: the style input (styles.py), T2 v2 only")
     parser.add_argument("--wordings", action="store_true", help="give each training clip many sentences (recaption.py; needs --release)")
     parser.add_argument("--validation-windows", type=int, default=0,
@@ -331,11 +369,15 @@ def main() -> None:
     parser.add_argument("--cell-power", type=float, default=0.0,
                         help="weigh each body and action by (its performances) ** this, not all equally (needs --balanced-sampling)")
     parser.add_argument("--people-share", type=float, default=0.0, help="share of all draws that show a person")
+    parser.add_argument("--show-more", nargs="+", default=[], metavar="ACTION=TIMES",
+                        help="draw these people's actions this many times as often (lie=4 sit=3; needs --balanced-sampling)")
     parser.add_argument("--batch", type=int, help="override the recipe's clips a step")
     parser.add_argument("--max-tokens", type=int, help="override the recipe's token budget a step (clips x frames x joints)")
     parser.add_argument("--lr", type=float, help="override the recipe's learning rate")
     parser.add_argument("--save-every", type=int, help="override the recipe's checkpoint interval")
     parser.add_argument("--cache-only", action="store_true", help="build the cache and stop (with --device cpu it needs no GPU)")
+    parser.add_argument("--degrade", action="store_true",
+                        help="T1: train on damaged copies too (fused handle, missing edges, cloth on the weapon)")
     args = parser.parse_args()
     if args.recipe == "list":
         for name, spec in RECIPES.items():
@@ -349,8 +391,8 @@ def main() -> None:
         raise SystemExit(run_recipe(spec, args, root))
     if args.balanced_sampling and not args.release:
         parser.error("--balanced-sampling requires --release")
-    if (args.cell_power or args.people_share) and not args.balanced_sampling:
-        parser.error("--cell-power and --people-share require --balanced-sampling")
+    if (args.cell_power or args.people_share or args.show_more) and not args.balanced_sampling:
+        parser.error("--cell-power, --people-share and --show-more require --balanced-sampling")
     if args.in_place_share and (not args.balanced_sampling or not 0 < args.in_place_share < 1):
         parser.error("--in-place-share requires balanced sampling and a fraction between zero and one")
     if args.paired_props and not spec["train"].get("v2"):
@@ -395,8 +437,11 @@ def main() -> None:
                        "-rootstats" if args.separate_root_stats else "", "-init" if args.init_from else "",
                        "-no-personas" if args.no_personas else "", "-no-props" if args.no_props else "",
                        "-skip" if args.skip_datasets else "", f"-contact{args.contact_loss:g}" if args.contact_loss else "",
-                       "-heading" if args.heading_root else "", "-style" if args.style_tokens else "",
-                       "-words" if args.wordings else ""])
+                       "-heading" if args.heading_root else "", "-style" if args.style_tokens else "", "-action" if args.action_tokens else "",
+                       "-words" if args.wordings else "", "-clean" if args.predict == "clean" else "",
+                       f"-ut{args.uniform_time:g}" if args.uniform_time is not None else "",
+                       f"-tm{args.time_mean:g}" if args.time_mean else "", f"-ts{args.time_sd:g}" if args.time_sd != 1.0 else "",
+                       f"-accel{args.accel_loss:g}" if args.accel_loss else ""])
     if variant and not args.run:
         run = run.with_name(run.name + variant)
     if args.release and not args.cache:
@@ -441,7 +486,10 @@ def main() -> None:
                    save_every=t["save_every"], resume=args.resume, dim=t["dim"], depth=t["depth"], heads=t["heads"],
                    device=args.device, warmup_steps=t["warmup"], log_every=t["log_every"], max_tokens=t["max_tokens"],
                    min_free_gib=8.0, root_loss_weight=t["root_loss_weight"],
-                   uniform_timestep_fraction=t["uniform_timestep_fraction"], schedule=t["schedule"],
+                   uniform_timestep_fraction=(t["uniform_timestep_fraction"] if args.uniform_time is None
+                                              else args.uniform_time), schedule=t["schedule"],
+                   predicts=args.predict, time_mean=args.time_mean, time_sd=args.time_sd,
+                   acceleration_loss_weight=args.accel_loss,
                    require_manifest_split=True, memory_cap_gib=24.0, max_temp=83.0, min_disk_gib=50.0,
                    on_checkpoint=on_checkpoint,
                    init_from=args.init_from.expanduser() if args.init_from else None,
@@ -452,8 +500,9 @@ def main() -> None:
                    balanced_sampling=args.balanced_sampling, paired_props=args.paired_props,
                    pause_file=args.pause_file, compile_model=args.compile, power_target_w=args.power_target,
                    contact_loss_weight=args.contact_loss, root_mode="heading" if args.heading_root else "world",
-                   style_tokens=args.style_tokens, in_place_share=args.in_place_share, seed=args.seed,
-                   validation_windows=args.validation_windows, cell_power=args.cell_power, people_share=args.people_share)
+                   style_tokens=args.style_tokens, action_tokens=args.action_tokens, in_place_share=args.in_place_share, seed=args.seed,
+                   validation_windows=args.validation_windows, cell_power=args.cell_power, people_share=args.people_share,
+                   show_more={action: float(times) for action, times in (pair.split("=", 1) for pair in args.show_more)})
     if result.get("paused"):
         log(f"paused at step {result['steps']}: remove {args.pause_file} and run again with --resume")
         raise SystemExit(75)

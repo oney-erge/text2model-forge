@@ -185,7 +185,7 @@ class Block(nn.Module):
 
 class MotionTransformer(nn.Module):
     def __init__(self, dim: int = 384, heads: int = 6, depth: int = 8, *, out_channels: int = CHANNELS, use_text: bool = True,
-                 v2: bool = False, paired_props: bool = False, styles: int = 0):
+                 v2: bool = False, paired_props: bool = False, styles: int = 0, actions: int = 0):
         super().__init__()
         if paired_props and not v2:
             raise ValueError("Paired prop conditioning requires T2 v2")
@@ -229,6 +229,11 @@ class MotionTransformer(nn.Module):
                 nn.init.normal_(self.style.weight, std=0.02)
                 with torch.no_grad():
                     self.style.weight[0].zero_()
+        # The action input (``actions.py``): index 0 is no action. It starts at zero: tuned from a model without it, nothing changes at
+        # first. The critic's ``actions`` are outputs; these are an input.
+        self.action = None
+        if actions:
+            self.action = nn.Embedding(actions, dim, padding_idx=0, _weight=torch.zeros(actions, dim))
         self.prop_pair = None
         if paired_props:
             # Keep the shared layers and random stream identical for matched-seed runs.
@@ -252,7 +257,7 @@ class MotionTransformer(nn.Module):
 
     def forward(self, x, t, *, skeleton, names, graph, joint_mask, frame_mask, text=None, has_text=None,
                 text_tokens=None, text_token_mask=None, family=None, loop=None, known=None, known_x=None,
-                prop_category=None, prop_hand=None, style=None):
+                prop_category=None, prop_hand=None, style=None, action=None):
         """v1 uses ``text``; v2 also uses ``text_tokens`` (B, L, 512) with ``text_token_mask`` (B, L), ``family`` (B,)
         indices, ``loop`` (B,) flags, ``known`` (B, T) with ``known_x`` (B, T, J, 12), the clamped frames, and the held
         items as ``prop_category`` and ``prop_hand`` (B, MAX_PROPS) indices (0: none)."""
@@ -277,6 +282,8 @@ class MotionTransformer(nn.Module):
                 cond = cond + self.family(family)
             if style is not None and self.style is not None:
                 cond = cond + self.style(style).to(cond.dtype)
+            if action is not None and self.action is not None:
+                cond = cond + self.action(action).to(cond.dtype)
             if loop is not None:
                 cond = cond + loop[:, None].to(cond.dtype) * self.loop_flag[None]
             if prop_category is not None:
@@ -305,28 +312,46 @@ class MotionTransformer(nn.Module):
 
 
 class FlowT2(nn.Module):
-    """Rectified-flow generator: predicts the velocity from noise to data.
+    """Rectified-flow generator: predicts the velocity from noise to data, or (``predicts="clean"``) the clean motion
+    itself, from which the velocity follows as (clean - x_t) / (1 - t). A velocity target lives in the whole feature space,
+    so its small errors show as shake; the clean motion lives where real motion does (interim check, 21 December).
 
     With ``v2=True`` a batch may also carry ``text_tokens``/``text_token_mask``, ``family``, ``loop`` and ``known``
     (see ``MotionTransformer.forward``). In training the known frames are the clean data: clamped in the noisy input and
     left out of the flow loss, so the model learns to fill the rest; ``loop_loss_weight`` adds the loop seam loss.
     """
 
-    V2_INPUTS = ("text_tokens", "text_token_mask", "family", "loop", "prop_category", "prop_hand", "style")
+    V2_INPUTS = ("text_tokens", "text_token_mask", "family", "loop", "prop_category", "prop_hand", "style", "action")
+    PREDICTS = ("velocity", "clean")
+    EARLY = 0.2                 # until here the right sentence lowers the error by 28 to 109%, after half way by 3 to 6% (21 December)
+    CLEAN_FLOOR = 0.05          # in training the clean estimate's error is divided by no less than this much of 1 - t
 
-    def __init__(self, **kwargs):
+    def __init__(self, predicts: str = "velocity", **kwargs):
         super().__init__()
+        if predicts not in self.PREDICTS:
+            raise ValueError(f"predicts must be one of {self.PREDICTS}")
+        self.predicts = predicts
         self.net = MotionTransformer(**kwargs)
+
+    def velocity(self, output: torch.Tensor, xt: torch.Tensor, t: torch.Tensor, floor: float) -> torch.Tensor:
+        """The flow's velocity from the network's output at ``xt``: the output itself, or for a clean-motion model the
+        way from ``xt`` to the predicted clean motion, over the time left (no less than ``floor``)."""
+        if self.predicts == "velocity":
+            return output
+        return (output - xt) / (1 - t).clamp(min=floor)[:, None, None, None]
 
     def _v2_inputs(self, batch: dict) -> dict:
         return {k: batch[k] for k in self.V2_INPUTS if k in batch} if self.net.v2 else {}
 
     def loss(self, batch: dict, *, root_loss_weight: float = 0.0, uniform_timestep_fraction: float = 0.0,
-             loop_loss_weight: float = 0.0, contact_loss_weight: float = 0.0) -> torch.Tensor:
+             loop_loss_weight: float = 0.0, contact_loss_weight: float = 0.0, time_mean: float = 0.0,
+             time_sd: float = 1.0, acceleration_loss_weight: float = 0.0) -> torch.Tensor:
+        """The flow loss on the velocity, whichever of the two the network predicts. ``time_mean`` and ``time_sd``
+        place the bell curve the flow's time is drawn from (0 is noise, 1 is data; below zero leans toward noise)."""
         x1 = batch["x"]
         x0 = torch.randn_like(x1)
         uniform = torch.rand(x1.shape[0], device=x1.device)
-        t = torch.sigmoid(torch.randn_like(uniform))
+        t = torch.sigmoid(time_mean + time_sd * torch.randn_like(uniform))
         if uniform_timestep_fraction:
             # Give sampling's noise endpoint coverage alongside logit-normal draws.
             t = torch.where(uniform < uniform_timestep_fraction, uniform / uniform_timestep_fraction, t)
@@ -340,10 +365,19 @@ class FlowT2(nn.Module):
             xt = torch.where(known[:, :, None, None] > 0, x1, xt)
             extra.update(known=known, known_x=x1)
             weight = weight * (1 - known)[:, :, None, None]
-        prediction = self.net(xt, t, skeleton=batch["skeleton"], names=batch["names"], graph=batch["graph"],
-                              joint_mask=batch["joint_mask"], frame_mask=None if batch.get("whole") else frame_mask,
-                              text=batch["text"], has_text=batch["has_text"], **extra)
-        error = (prediction - target).square()
+        output = self.net(xt, t, skeleton=batch["skeleton"], names=batch["names"], graph=batch["graph"],
+                          joint_mask=batch["joint_mask"], frame_mask=None if batch.get("whole") else frame_mask,
+                          text=batch["text"], has_text=batch["has_text"], **extra)
+        if self.predicts == "clean":
+            # The velocity's error, (clean - x1) / (1 - t), with the time left held off zero in both terms alike: the
+            # best output is then the clean motion at every t. ``prediction`` serves the terms on the clean estimate.
+            left = (1 - t).clamp(min=self.CLEAN_FLOOR)[:, None, None, None]
+            error = ((output - x1) / left).square()
+            prediction, estimate = self.velocity(output, xt, t, 1e-4), output
+        else:
+            prediction = output
+            error = (prediction - target).square()
+            estimate = xt + (1 - t)[:, None, None, None] * prediction
         loss = (error * weight).sum() / (weight.sum() * x1.shape[-1]).clamp(min=1)
         if root_loss_weight:
             # Depth is zero at the root, which need not be the first serialized joint.
@@ -355,7 +389,18 @@ class FlowT2(nn.Module):
             loss = loss + loop_loss_weight * self.loop_loss(batch, xt, t, prediction, known)
         if contact_loss_weight and "contact" in batch:
             loss = loss + contact_loss_weight * self.contact_loss(batch, t, error, weight)
+        if acceleration_loss_weight:
+            loss = loss + acceleration_loss_weight * self.acceleration_loss(x1, estimate, weight)
         return loss
+
+    @staticmethod
+    def acceleration_loss(x1: torch.Tensor, estimate: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
+        """The clean-sample estimate changes from frame to frame as the real motion does: the squared difference of
+        their second differences over time, where all three frames count. What a per-frame loss cannot see is shake."""
+        second = lambda x: x[:, 2:] - 2 * x[:, 1:-1] + x[:, :-2]                     # noqa: E731
+        three = weight[:, 2:] * weight[:, 1:-1] * weight[:, :-2]
+        gap = (second(estimate) - second(x1)).square()
+        return (gap * three).sum() / (three.sum() * x1.shape[-1]).clamp(min=1)
 
     @staticmethod
     def contact_loss(batch: dict, t: torch.Tensor, error: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
@@ -386,11 +431,21 @@ class FlowT2(nn.Module):
         weight = batch["loop"][:, None, None] * whole[:, None, None] * batch["joint_mask"][:, :, None] * channels
         return (seam.square() * weight).sum() / weight.sum().clamp(min=1)
 
+    # How T2 is sampled (22 December, 198 tries on the three bodies like the product's, the exam's noise). 40 even steps guided all
+    # the way take 80 passes of the network. The sentence decides the action early, so the early steps are the ones to make small, and
+    # guidance changes nothing in the second half: 16 steps that begin three times finer, guided to half way, take 28 passes and 40 J a
+    # clip in place of 115, answer 147 tries (40 steps 149 and 150) and land nearly as close to an 80-step answer (0.020 body heights,
+    # 40 steps 0.015). 20 even steps answer 132.
+    STEPS, SHIFT, GUIDED_UNTIL = 16, 3.0, 0.5
+
     @torch.no_grad()
-    def sample(self, batch: dict, *, steps: int = 40, cfg: float = 3.0, generator: torch.Generator | None = None,
+    def sample(self, batch: dict, *, steps: int = STEPS, cfg: float = 3.0, generator: torch.Generator | None = None,
+               shift: float = SHIFT, guided_until: float = GUIDED_UNTIL,
                keep: torch.Tensor | None = None, keep_values: torch.Tensor | None = None,
-               noise: torch.Tensor | None = None) -> torch.Tensor:
+               noise: torch.Tensor | None = None, early_cfg: float | None = None) -> torch.Tensor:
         """Euler integration with classifier-free guidance; ``keep`` pins entries (in-betweening, editing).
+        ``early_cfg`` is the guidance until ``EARLY`` of the way, where the sentence decides the action; ``cfg`` after it, and none
+        from ``guided_until`` on. ``shift`` above 1 makes the early steps finer: the first is about ``shift`` times shorter.
 
         v2 batches may carry ``known`` (B, T) and ``known_x`` (B, T, J, 12): those frames are held at ``known_x`` through
         the whole flow (continuation; a loop's ends), and the model fills the rest."""
@@ -405,23 +460,30 @@ class FlowT2(nn.Module):
             extra.update(known=batch["known"], known_x=batch["known_x"])
             x = torch.where(pinned, batch["known_x"], x)
         frame_mask = None if bool(batch["frame_mask"].min() >= 1.0) else batch["frame_mask"]     # full windows need no mask
+        even = [k / steps for k in range(steps + 1)]
+        times = [u / (u + shift * (1.0 - u)) for u in even]
         for k in range(steps):
-            t = torch.full((shape[0],), k / steps, device=x.device)
+            now = times[k]
+            t = torch.full((shape[0],), now, device=x.device)
+            scale = 1.0 if now >= guided_until else early_cfg if early_cfg is not None and now < self.EARLY else cfg
             kwargs = dict(skeleton=batch["skeleton"], names=batch["names"], graph=batch["graph"],
                           joint_mask=batch["joint_mask"], frame_mask=frame_mask, text=batch["text"], **extra)
-            conditional = self.net(x, t, has_text=ones, **kwargs)
-            if cfg != 1.0:
+            # A clean-motion model's last step lands on its own clean estimate (1 - t is never 0 here).
+            conditional = self.velocity(self.net(x, t, has_text=ones, **kwargs), x, t, 1e-4)
+            if scale != 1.0:
                 if "style" in kwargs:                    # guidance moves away from no prompt and no style
                     kwargs = {**kwargs, "style": torch.zeros_like(kwargs["style"])}
-                unconditional = self.net(x, t, has_text=0 * ones, **kwargs)
-                velocity = unconditional + cfg * (conditional - unconditional)
+                if "action" in kwargs:                   # and from no action
+                    kwargs = {**kwargs, "action": torch.zeros_like(kwargs["action"])}
+                unconditional = self.velocity(self.net(x, t, has_text=0 * ones, **kwargs), x, t, 1e-4)
+                velocity = unconditional + scale * (conditional - unconditional)
             else:
                 velocity = conditional
-            x = x + velocity / steps
+            x = x + velocity * (times[k + 1] - now)
             if pinned is not None:
                 x = torch.where(pinned, batch["known_x"], x)
             if keep is not None:
-                tt = (k + 1) / steps
+                tt = times[k + 1]
                 noise = torch.randn_like(x)
                 x = torch.where(keep, (1 - tt) * noise + tt * keep_values, x)
         return x
@@ -430,22 +492,54 @@ class FlowT2(nn.Module):
 class Critic(nn.Module):
     """T3: per-frame, per-joint plausibility logits and a clip logit (bad = positive)."""
 
-    def __init__(self, dim: int = 256, heads: int = 4, depth: int = 4, use_text: bool = False):
+    def __init__(self, dim: int = 256, heads: int = 4, depth: int = 4, use_text: bool = False,
+                 two_outputs: bool = False, actions: int = 0):
         super().__init__()
         # ``use_text`` (T3 v2, plan R6): the caption's pooled embedding conditions the critic, so a clip that does not
         # do what its caption says scores as bad.
-        self.net = MotionTransformer(dim=dim, heads=heads, depth=depth, out_channels=1, use_text=use_text)
+        # ``two_outputs`` (plan P5.3, 19 December): one output for physical damage and one for a caption the motion does
+        # not show. A single output had to call a clean motion bad when its caption was swapped: trained that way it
+        # chose 127 of 142 captions and its physical AUROC fell from 0.94 to 0.86.
+        # ``actions`` (20 December): one more output for every listed action, read without the caption, so "does the
+        # motion show what was asked" is recognition of the motion. The caption output goes through CLIP's sentence
+        # vector, and on the generator's own tries its pick passed 51% where a random try passed 53%.
+        self.two_outputs, self.actions = two_outputs, actions
+        self.first_action = 2 if two_outputs else 1
+        self.net = MotionTransformer(dim=dim, heads=heads, depth=depth, out_channels=self.first_action + actions,
+                                     use_text=use_text)
         nn.init.normal_(self.net.output.weight, std=1e-3)
 
-    def forward(self, batch: dict) -> tuple[torch.Tensor, torch.Tensor]:
+    def parts(self, batch: dict) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Physical logits per frame and joint (B, T, J), the physical clip logit and the caption clip logit. A critic
+        with one output gives it for both."""
+        return self.outputs(batch)[:3]
+
+    def outputs(self, batch: dict) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        """``parts`` and the action logits (B, actions), or None for a critic without them. The action logits mean
+        something only for items read without their caption (``has_text`` 0): with it they could read the answer."""
         x = batch["x"]
         t = torch.ones(x.shape[0], device=x.device)
         text = dict(text=batch["text"], has_text=batch["has_text"]) if self.net.use_text else {}
         logits = self.net(x, t, skeleton=batch["skeleton"], names=batch["names"], graph=batch["graph"],
-                          joint_mask=batch["joint_mask"], frame_mask=batch["frame_mask"], **text).squeeze(-1)  # (B, T, J)
+                          joint_mask=batch["joint_mask"], frame_mask=batch["frame_mask"], **text)            # (B, T, J, C)
         weight = batch["joint_mask"][:, None, :] * batch["frame_mask"][:, :, None]
-        pooled = (logits * weight).sum(dim=(1, 2)) / weight.sum(dim=(1, 2)).clamp(min=1)
-        return logits, pooled
+
+        def pool(values: torch.Tensor) -> torch.Tensor:
+            return (values * weight).sum(dim=(1, 2)) / weight.sum(dim=(1, 2)).clamp(min=1)
+
+        named = None
+        if self.actions:
+            named = ((logits[..., self.first_action:] * weight[..., None]).sum(dim=(1, 2))
+                     / weight.sum(dim=(1, 2)).clamp(min=1)[:, None])
+        return logits[..., 0], pool(logits[..., 0]), pool(logits[..., self.first_action - 1]), named
+
+    def forward(self, batch: dict) -> tuple[torch.Tensor, torch.Tensor]:
+        logits, physical, caption = self.parts(batch)
+        if not self.two_outputs:
+            return logits, physical
+        # Bad when either output says so: the logit of 1 - (1 - p_physical)(1 - p_caption).
+        fine = (F.logsigmoid(-physical.float()) + F.logsigmoid(-caption.float())).clamp(max=-1e-6)
+        return logits, torch.log(-torch.expm1(fine)) - fine
 
 
 def count_parameters(module: nn.Module) -> int:

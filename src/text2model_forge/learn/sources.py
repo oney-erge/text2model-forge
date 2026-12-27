@@ -120,6 +120,30 @@ SOURCES: dict[str, Source] = {source.name: source for source in (
                  "MANO fits. 286 of 5,896 BVH files reportedly hold an all-zero skeleton: the 4.5 gate drops them",
            terms_url="https://huggingface.co/datasets/BitRobot/robomocap",
            attribution="RoboMoCap (BitRobot), CC BY 4.0; cite arXiv:2611.10994"),
+    Source(name="kyokushin-karate", kind="url", location="https://doi.org/10.6084/m9.figshare.12315629",
+           licence="CC0 1.0 (figshare licence field of the dataset; its parent collection is tagged CC BY 4.0; checked 23 December 2026)",
+           use="commercial", provides=["motion"], families=["humanoid"],
+           notes="1,411 C3D files of 37 athletes, children and adults: reverse punch, front kick, low and high roundhouse kick, spinning back "
+                 "kick, in the air, on a shield and between two people. Take the segment origins only (forge_motion.karate)",
+           terms_url="https://doi.org/10.6084/m9.figshare.12315629",
+           attribution="Szczesna, Blaszczyszyn, Pawlyta: Multimodal dataset of 37 Kyokushin karate athletes (figshare 2021, "
+                       "doi:10.6084/m9.figshare.12315629; Scientific Data 8:13, doi:10.1038/s41597-021-00801-5)."),
+    Source(name="bath-touche", kind="url", location="https://doi.org/10.15125/BATH-00754",
+           licence="CC BY 4.0 (University of Bath Research Data Archive, licence field of animation_data.zip; checked 24 December 2026)",
+           use="commercial", provides=["motion"], families=["humanoid"],
+           notes="14 minutes of one fighter who follows the blows of an opponent with a two-handed sword. Take data/captures/*.CSV of "
+                 "animation_data.zip only (forge_motion.guards)",
+           terms_url="https://creativecommons.org/licenses/by/4.0/",
+           attribution="Dehesa, Vidler, Lutteroth, Padget: Dataset for \"Touché: Data-Driven Interactive Sword Fighting in Virtual Reality\" "
+                       "(University of Bath 2020, doi:10.15125/BATH-00754), CC BY 4.0."),
+    Source(name="inria-push-recovery", kind="url", location="https://doi.org/10.5281/zenodo.10512652",
+           licence="CC BY 4.0 (Zenodo record 10512652, licence field; checked 24 December 2026)",
+           use="commercial", provides=["motion"], families=["humanoid"],
+           notes="C3D markers of 21 adults who are pushed at the shoulder with a pole, from five directions at three strengths, 60 times each. "
+                 "Take the markers and the push force only (forge_motion.pushes)",
+           terms_url="https://creativecommons.org/licenses/by/4.0/",
+           attribution="Chatagnon, Pontonnier, Olivier, Hoyet, Pettré: Full Body Motion Capture of Single Individuals Following External "
+                       "Perturbations from Different Directions (Zenodo 2024, doi:10.5281/zenodo.10512652), CC BY 4.0."),
     Source(name="mesh2motion", kind="url", location="https://github.com/Mesh2Motion/mesh2motion-assets",
            licence="CC0 1.0 (assets repository LICENSE; checked 7 December 2026)", use="commercial",
            provides=["motion", "rig"], families=["dragon", "bird", "quadruped", "serpent", "arthropod", "marine", "kaiju", "floating", "humanoid"],

@@ -766,10 +766,30 @@ def without_carried(text: str, nouns: list[str]) -> str:
 EMPTY_HANDS = "with empty open hands held a little away from the body"
 
 
-def body_words(text: str, nouns: list[str]) -> str:
-    """The words for the body alone: ``text`` without what is carried, its first sentence ending with empty hands."""
+# Words that already say what a figure wears, or that it wears nothing.
+_CLOTHED = re.compile(
+    r"\b(armou?r(?:ed)?|robe[sd]?|cloak(?:ed)?|cape[d]?|coat|tunic|dress(?:ed)?|gown|suit|jacket|shirt|vest|jerkin|uniform|"
+    r"mail|chainmail|breastplate|leathers?|furs?|rags?|cloth(?:es|ing|ed)?|outfit|apron|kimono|pants|trousers|skirt|hood(?:ed)?|"
+    r"naked|bare|shirtless|unclothed|nude)\b", re.I)
+_NEVER_CLOTHED = re.compile(r"\b(robot|android|mech|golem|skeleton|elemental|slime|ghost|statue)\b", re.I)
+
+
+def worn(description: str, materials: list[str]) -> str:
+    """What to say a figure wears when its description says nothing about it, or "". A body drawn on its own, from words
+    that named only a beard, a helmet and an axe, came out without clothes (19 December): the whole drawing shows the
+    outfit a model gives such a character, and the empty-handed redraw lost it."""
+    if _CLOTHED.search(description) or _NEVER_CLOTHED.search(description):
+        return ""
+    named = [material for material in materials if _CLOTHED.search(material)]
+    return f"fully dressed in {' and '.join(named)}" if named else "fully dressed in clothes that suit them"
+
+
+def body_words(text: str, nouns: list[str], *, wears: str = "") -> str:
+    """The words for the body alone: ``text`` without what is carried, its first sentence ending with what it wears
+    (``wears``, if the words do not say) and empty hands."""
     first, *rest = re.split(r"(?<=[.!?])\s+", without_carried(text, nouns), maxsplit=1)
-    return " ".join([first.rstrip(". ") + ", " + EMPTY_HANDS + ".", *rest]).strip()
+    ending = ", ".join(part for part in (wears, EMPTY_HANDS) if part)
+    return " ".join([first.rstrip(". ") + ", " + ending + ".", *rest]).strip()
 
 
 def drawn_without(spec: Any) -> list[Requirement]:
@@ -787,6 +807,16 @@ def drawn_without(spec: Any) -> list[Requirement]:
         if made.id not in {other.id for other in out}:
             out.append(made)
     return out
+
+
+def drawn_dressed(description: str, spec: Any) -> list[Requirement]:
+    """For a body told what to wear because the words did not say (``worn``): its picture is checked for clothes. The
+    local judge approved a bare dwarf over a dressed one, because nothing it was asked mentioned clothes (19 December)."""
+    biped = getattr(spec, "anatomy_family", None) in {"humanoid", "short_biped"}
+    if not biped or not worn(description, list(getattr(spec, "materials", None) or [])):
+        return []
+    made = _requirement("part", "clothing", origin="system")
+    return [made.model_copy(update={"body_only": True, "text": "the character is wearing clothes, not bare-bodied"})]
 
 
 def is_carried(requirement: Requirement, spec: Any) -> bool:

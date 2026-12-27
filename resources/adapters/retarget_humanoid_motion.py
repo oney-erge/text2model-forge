@@ -315,7 +315,7 @@ def _checked_licence(clip: dict) -> str:
     if "100style" in reference:
         return "CC-BY-4.0 (100STYLE, attribution required)"
     if clip.get("source") == "model":
-        return "Text2Model Forge T2 output"
+        return "Forge Text to Motion output"
     return "CC0-1.0 (Mesh2Motion)"
 
 

@@ -8,6 +8,27 @@ The [Forge language examples](docs/asset-language.md) let you change equipment o
 
 The language can also [make a fighter or a whole set from words](docs/asset-language.md#sculpt-a-fighter-or-a-set-from-words) on an 8 GB card, give it armed attacks, and [render it as sprites](docs/asset-language.md#draw-a-program-as-game-sprites) in eight directions. The [list of gaps](docs/gaps.md) says what is still missing.
 
+## Forge models for your own character
+
+[![A ranger, a knight, a woman and a mannequin move as described](docs/assets/models/forge-text-to-motion.webp)](https://huggingface.co/oneyerge/forge-text-to-motion)
+
+These three parts of the project work by themselves, without Studio. [A short video](https://youtu.be/aS49RtcflrE) shows them.
+
+| Tool | What you get | Where |
+|---|---|---|
+| **Forge Text to Motion** | You describe a motion, and your rigged character does it. It is a neural network with 55 million parameters that I trained on about 118 hours of human motion | [Hugging Face](https://huggingface.co/oneyerge/forge-text-to-motion) |
+| **Forge Held Item Finder** | It finds the sword or the shield on a generated character, so that a rig keeps it rigid | [Hugging Face](https://huggingface.co/oneyerge/forge-held-item-finder) |
+| **Forge Motion Check** | It measures an animation, and it says what is wrong and when | [Commands](docs/models.md#forge-motion-check) |
+
+```bash
+pip install "text2model-forge[motion] @ git+https://github.com/oney-erge/text2model-forge.git"
+hf download oneyerge/forge-text-to-motion --local-dir forge-motion-model
+forge-motion sample --model forge-motion-model --rig character.glb --prompt "He walks forward, then kicks with the left leg." --out animated.glb
+forge-motion check --clip animated.glb
+```
+
+The motion model is still small, and it works for characters with the body of a person. I will keep improving it. The commands, tests and limits are in [The Forge models](docs/models.md).
+
 ## Try Studio
 
 From a checkout containing this preview, run `./run.sh` on Linux or macOS, or `.\run.bat` on Windows. In Studio, choose **Try sample project** to explore a completed synthetic build and rotate its GLB without downloading any models.
