@@ -1,0 +1,376 @@
+"""Hands with fingers around what a sculpted body holds, on bodies and weapons made of capsules."""
+
+from __future__ import annotations
+
+import shutil
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import trimesh
+from test_drape import posed, skin_of
+from test_sculpted_fighter import BACK, FRONT, STEEL, WORDS, Pose, person, silhouette, skin
+
+from text2model_forge.asset_language import embody, holding
+from text2model_forge.asset_language.syntax import expanded_source, parse, read
+from text2model_forge.asset_language.timing import _accessor
+
+SHIELD = 'part shield rigid_mounted body forearm_left round #2F62C9\nsculpt shield 0.8 "A shield"\n'
+SWORD = 'part weapon rigid_held body hand_right sword #E4EEF7\nsculpt weapon 1.2 "A sword" grip 0.15\n'
+BODY = WORDS.replace(SHIELD, "").replace(SWORD, "")
+# Someone turned this axe by hand for a fist without fingers.
+AXE = 'part weapon rigid_held body hand_right axe #E4EEF7\nsculpt weapon 1.3 "An axe" grip 0.25 roll 55\n'
+BOW = 'part bow rigid_held body hand_left recurve #6E4A2E\nsculpt bow 1.3 "A bow"\n'
+HANDS = "hands with fingers\n"
+# A blade is wide from edge to edge, and an axe has its head on one side.
+BLADE = [((0, 0.02, 0), (0, 0.04, 0), 0.032), ((0, 0.06, 0), (0, 0.24, 0), 0.016), ((-0.11, 0.26, 0), (0.11, 0.26, 0), 0.018),
+         *[((x, 0.28, 0), (x, 1.0, 0), 0.012) for x in (-0.03, -0.015, 0, 0.015, 0.03)]]
+HEAD = [((0, 0.02, 0), (0, 1.0, 0), 0.018), *[((0.02, y, 0), (0.16, y + 0.4 * (y - 0.87), 0), 0.014) for y in np.linspace(0.8, 0.94, 8)]]
+ARC = [((0.24 * (abs(t) / 0.65) ** 2, t, 0), (0.24 * (abs(t + 0.05) / 0.65) ** 2, t + 0.05, 0), 0.016) for t in np.arange(-0.65, 0.6, 0.05)]
+
+
+def thing(limbs):
+    return skin(limbs, (-0.2, -0.7 if limbs is ARC else -0.04, -0.06), (86, 172 if limbs is ARC else 134, 15), size=0.008 if limbs is not ARC else 0.0082)
+
+
+@pytest.fixture(scope="module")
+def art(tmp_path_factory):
+    root = tmp_path_factory.mktemp("held")
+    disc = trimesh.creation.cylinder(radius=0.4, height=0.05).subdivide().subdivide()
+    for kind, parts in {"sword": {"weapon": thing(BLADE), "shield": disc}, "axe": {"weapon": thing(HEAD)}, "bow": {"bow": thing(ARC)}}.items():
+        for name, mesh in {"body": person(), **parts}.items():
+            (root / kind / name).mkdir(parents=True)
+            mesh.export(root / kind / name / "mesh.glb")
+            silhouette(mesh, FRONT if name == "body" else STEEL).save(root / kind / name / "front.png")
+            if name == "body":
+                silhouette(mesh, BACK, -1).save(root / kind / name / "back.png")
+    return root
+
+
+MOVES = 'phase a idle body 1.0 1 "a"\nphase b march body 1.5 1 "b"\nphase c swing weapon 0.8 1 "c"\nphase d hit body 0.5 1 "d"\n'
+SHOOTS = 'phase a idle body 1.0 1 "a"\nphase b shoot bow 1.0 1 "b"\nphase c run body 1.0 1 "c"\n'
+
+
+@pytest.fixture(scope="module")
+def knight(art):
+    return embody.preview(parse(BODY + SWORD + SHIELD + HANDS + MOVES), art / "sword")
+
+
+@pytest.fixture(scope="module")
+def woodcutter(art):
+    return embody.preview(parse(BODY + AXE + "stance ready\n" + HANDS + MOVES + 'phase e swing weapon 1.0 1 "e"\nstrike c cleave\nstrike e sweep\n'), art / "axe")
+
+
+@pytest.fixture(scope="module")
+def archer(art):
+    return embody.preview(parse(BODY + BOW + HANDS + SHOOTS), art / "bow")
+
+
+def fingers(clip, side, kind=None):
+    """Which points of the figure belong to a hand."""
+    _, weights, owner, names = skin_of(clip)
+    name = f"{kind}_{side}" if kind else "hand_" + side
+    return (weights * (owner == names.index(name))).sum(axis=1) > 0.99
+
+
+def closed(points):
+    """The largest gap in degrees that a hand leaves around a shaft."""
+    angle = np.sort(np.arctan2(points[:, 0], points[:, 2]))
+    return np.degrees(np.diff(np.append(angle, angle[0] + 2 * np.pi)).max())
+
+
+def test_the_line_is_read_and_written_and_older_programs_stay_as_they_were(tmp_path):
+    plain, said = parse(WORDS), parse(WORDS + "hands with fingers wide 0.08\n")
+    assert parse(expanded_source(said)) == said and said.hands.wide == 0.08
+    assert "hands" not in plain.model_dump() and "hands" not in expanded_source(plain)
+    assert parse(WORDS + HANDS).revision != plain.revision
+    for line in ("hands", "hands with claws", "hands with fingers thick 1", "hands with fingers wide 0.5"):
+        with pytest.raises(ValueError):
+            parse(WORDS + line + "\n")
+    # One shared file gives them to a whole set, and a program of it can do without.
+    (tmp_path / "set.forge").write_text(HANDS, encoding="utf-8")
+    one = tmp_path / "one.forge"
+    one.write_text(WORDS + 'include "set.forge"\n', encoding="utf-8")
+    assert read(one).hands
+    one.write_text(WORDS + 'include "set.forge"\nwithout hands\n', encoding="utf-8")
+    assert read(one) == plain
+
+
+def test_hands_that_hold_nothing_stay_as_they_were_drawn(art):
+    """Claws, paws and the tips of wings are not fists. So a set can share the line with its beasts."""
+    (said, report), (plain, _) = (embody.preview(parse(BODY + line + MOVES.replace("weapon", "body")), art / "sword") for line in (HANDS, ""))
+    assert "hands" not in report and Pose(said).blob == Pose(plain).blob
+    embody.checked(parse(BODY + "stands on four legs\n" + HANDS))
+
+
+@pytest.mark.parametrize("turn", [0, 90])
+def test_a_grip_is_found_between_the_pommel_and_the_guard_and_the_edge_by_the_width_of_the_blade(turn):
+    mesh = thing(BLADE)
+    spin = trimesh.transformations.rotation_matrix(np.radians(turn), (0, 1, 0))[:3, :3]
+    grip = holding.grasp(mesh.vertices @ spin.T, mesh.faces, 0.02, at=0.11)
+    assert 0.1 < grip.at[1] < 0.2 and np.hypot(grip.at[0], grip.at[2]) < 0.005
+    assert 0.012 < grip.radius < 0.02 and grip.along[1] > 0.99
+    assert abs(grip.ahead @ spin @ (1, 0, 0)) > 0.98 and not grip.single
+    assert grip.ends[0] < 0.17
+
+
+def test_an_axe_strikes_with_its_head_and_its_shaft_may_stand_askew():
+    mesh = thing(HEAD)
+    lean = trimesh.transformations.rotation_matrix(np.radians(6), (1, 0, 0))[:3, :3]
+    grip = holding.grasp(mesh.vertices @ lean.T, mesh.faces, 0.02, at=0.3)
+    assert grip.single and grip.ahead @ (1, 0, 0) > 0.98
+    assert np.degrees(np.arccos(grip.along @ lean @ (0, 1, 0))) < 1.5
+    laid = holding.laid(mesh.vertices @ lean.T, grip)
+    shaft = laid[(np.abs(laid[:, 1]) < 0.15)]
+    assert np.abs(shaft[:, [0, 2]].mean(axis=0)).max() < 0.004 and laid[laid[:, 2].argmax(), 1] > 0.4
+
+
+@pytest.mark.parametrize("radius", [0.3, 0.9, 1.5])
+def test_fingers_and_thumb_close_around_a_shaft_and_do_not_run_through_it(radius):
+    hand = holding.shape("grip", radius)
+    points, faces = holding._mesh(hand, (1.0, 1.3))
+    around = points[np.abs(points[:, 1]) < 1.6] - hand.middle
+    far = np.hypot(around[:, 0], around[:, 2])
+    # Flesh gives way a little.
+    assert far.min() > radius - 0.35
+    assert closed(around[far < radius + 1.4]) < 25
+    # The surface looks outwards.
+    solid = trimesh.Trimesh(points, faces, process=False)
+    assert solid.volume > 0
+
+
+@pytest.mark.parametrize("who, side, slot", [("knight", "right", "weapon"), ("woodcutter", "right", "weapon"), ("archer", "left", "bow")])
+def test_a_thing_lies_in_the_fist_the_right_way_round_in_every_move(request, who, side, slot):
+    data, report = request.getfixturevalue(who)
+    clip = Pose(data)
+    mine, pitch = fingers(clip, side), report["hands"]["finger_m"]
+    assert mine.sum() > 3000
+    # It stays where it is in the hand and turns about its own shaft only.
+    assert (clip.ids[slot], "translation") not in clip.tracks
+    radius = report["hands"]["things"][slot]["radius_m"]
+    middle = 0.0 if slot == "weapon" else holding.OVER * pitch
+    for seconds in np.linspace(0, clip.times[-1], 14):
+        world = clip.world(slot, clip.at(seconds))
+        axes = world[:3, :3] / np.linalg.norm(world[:3, 1])
+        points = (posed(clip, seconds)[mine] - world[:3, 3]) @ axes - (0, middle, 0)
+        beside = points[np.abs(points[:, 1]) < 1.6 * pitch]
+        far = np.hypot(beside[:, 0], beside[:, 2])
+        assert closed(beside[far < radius + 1.5 * pitch]) < 30
+        # The thumb is on the side of the blade. Between two blows its edge has one place, and a bow looks ahead.
+        hand = clip.world("hand_" + side, clip.at(seconds))[:3, :3]
+        assert hand[:, 1] @ axes[:, 1] > 0.999
+        if not any("strike" in i and i["start_s"] < seconds < i["end_s"] for i in report["intervals"]):
+            turned = np.degrees(np.arctan2(hand[:, 0] @ axes[:, 2], hand[:, 2] @ axes[:, 2]))
+            assert abs((turned - report["hands"]["edge_from_the_knuckles_deg"].get(side, 0) + 180) % 360 - 180) < 1
+
+
+@pytest.mark.parametrize("who, both", [("knight", True), ("woodcutter", False)])
+def test_every_blow_lands_with_the_edge_in_the_plane_of_its_swing(request, who, both):
+    """The blade of this sword is alike on both sides, and the axe has its head on one of them and swings in two planes. Someone who is
+    hit moves the weapon faster than any blow does, and that does not count."""
+    data, report = request.getfixturevalue(who)
+    clip = Pose(data)
+    worlds = np.stack([clip.world("weapon", i) for i in range(len(clip.times))])
+    shaft, hands = worlds[:, :3, 1], np.stack([clip.world("hand_right", i)[:3, :3] for i in range(len(clip.times))])
+    way = np.gradient(worlds[:, :3, 3] + 0.8 * shaft, axis=0)
+    way -= np.einsum("ni,ni->n", way, shaft)[:, None] * shaft
+    ahead = np.einsum("ni,ni->n", way, worlds[:, :3, 2]) / np.linalg.norm(way, axis=1)
+    edge = np.einsum("nij,ni->nj", hands, worlds[:, :3, 2])
+    blows = [i for i in report["intervals"] if "strike" in i]
+    assert len(blows) == (1 if both else 2)
+    for blow in blows:
+        # A swing is no perfect circle, so its plane leans a little before and after the moment it lands.
+        for near, off in ((0.012, 15), (0.035, 40)):
+            met = ahead[np.abs(clip.times - blow["contact_s"]) < near]
+            assert len(met) and (np.abs(met) if both else met).min() > np.cos(np.radians(off))
+        # While it swings, it does not turn in the fist.
+        swing = edge[(clip.times > blow["contact_s"] - 0.08) & (clip.times < blow["contact_s"] + 0.05)]
+        assert (swing @ swing.T).min() > np.cos(np.radians(2))
+    shifts = report["hands"]["edge_shifts_for_a_blow_deg"]["right"]
+    assert len(shifts) == len(blows) and max(np.abs(shifts)) <= (90 if both else 110)
+
+
+def test_who_stands_holds_a_sword_as_upright_as_the_motion_asks(art, knight):
+    """The motion holds the fist low. A wrist cannot point a sword up there, so the fist goes up."""
+    plain = Pose(embody.preview(parse(BODY + SWORD + SHIELD + MOVES), art / "sword")[0])
+    held = Pose(knight[0])
+    for seconds in (0.1, 0.5, 0.9):
+        one, two = (clip.world("weapon", clip.at(seconds)) for clip in (plain, held))
+        one, two = (m[:3, 1] / np.linalg.norm(m[:3, 1]) for m in (one, two))
+        assert np.degrees(np.arccos(np.clip(one @ two, -1, 1))) < 10
+
+
+def fist(back, seed=3):
+    """A drawn fist as points on a barrel: its back in the colours `back` gives for a random number, a steel sleeve over the wrist, a
+    dark line between fingers, blue cloth that got onto it, and a side towards the thigh that no drawing shows."""
+    rng, pitch = np.random.default_rng(seed), 0.02
+    along, turn = rng.uniform(-1, 4.5, 120000), rng.uniform(-np.pi, np.pi, 120000)
+    points = np.column_stack([2.2 * pitch * np.cos(turn), -pitch * along, 2.2 * pitch * np.sin(turn)])
+    patch = np.random.default_rng(1).uniform(0, 1, (12, 24))[np.floor((along + 1) * 2).astype(int), np.floor((turn + np.pi) / (2 * np.pi) * 24).astype(int) % 24]
+    colour, drawn = back(patch), np.abs(turn) < 2.0
+    colour[along < 0.8] = 150, 155, 165
+    colour[np.abs(turn - 0.5) < 0.05] *= 0.2
+    colour[(turn > 1.6) & drawn] = 30, 50, 140
+    colour[~drawn] = 110, 70, 25
+    place = np.zeros(3), np.array([0.0, -1.0, 0.0]), np.eye(3), pitch
+    return points, colour, drawn, place
+
+
+def test_a_hand_has_the_skin_that_was_drawn_with_its_contrast_and_nothing_else():
+    green = lambda patch: np.where((patch > 0.7)[:, None], (150.0, 175, 80), (85.0, 120, 45))  # noqa: E731
+    points, colour, drawn, place = fist(green)
+    skin_, _ = holding._skin(points, colour, drawn, place)
+    seen = skin_.reshape(-1, 3)
+    # Neither sleeve nor cloth, neither lines nor the blur of what was not drawn: green all over, in both of its tones.
+    assert ((seen[:, 1] > seen[:, 0]) & (seen[:, 0] > seen[:, 2])).mean() > 0.99
+    light = seen.mean(axis=1)
+    assert np.quantile(light, 0.95) > 1.5 * np.quantile(light, 0.2) and light.min() > 60
+    # The paint runs on from the back of the hand along the fingers, also where the drawn fist ended.
+    hand = holding.shape("grip", 0.8)
+    mesh, faces = holding._mesh(hand, (1.0, 1.3))
+    flat = holding._straight(mesh, hand, holding._distance(mesh, hand, (1.0, 1.3))[1])
+    assert flat[:, 2].max() > 8.5 and np.allclose(flat[mesh[:, 2] < 0], mesh[mesh[:, 2] < 0])
+    long = np.linalg.norm(flat[faces[:, 0]] - flat[faces[:, 1]], axis=1)
+    assert np.quantile(long, 0.98) < 3 * np.linalg.norm(mesh[faces[:, 0]] - mesh[faces[:, 1]], axis=1).max()
+
+
+def test_a_fist_drawn_in_steel_becomes_a_gauntlet():
+    steel = lambda patch: np.repeat((25 + 215 * patch**4)[:, None], 3, axis=1)  # noqa: E731
+    warm = lambda patch: steel(patch) * np.where((patch > 0.7)[:, None], 1.0, (1.0, 0.7, 0.45))  # noqa: E731
+    leather = lambda patch: np.repeat((45 + 40 * patch)[:, None], 3, axis=1)  # noqa: E731
+    wet = lambda patch: steel(patch) * (1.0, 0.8, 0.6)  # noqa: E731
+    is_steel = {}
+    for name, back in (("steel", steel), ("warm", warm), ("leather", leather), ("wet", wet)):
+        tint, shine = holding._steel(holding._skin(*fist(back))[1])
+        is_steel[name] = tint < holding.TINT and shine > holding.SHINE
+    # Steel may mirror something warm. Grey leather has no mirror in it, and wet skin shines in its own color.
+    assert is_steel == {"steel": True, "warm": True, "leather": False, "wet": False}
+    bare, plated = (holding._mesh(holding.shape("grip", 0.8, steel), (1.0, 1.3))[0] for steel in (False, True))
+    # Plates over its back, nothing in its palm, where the shaft lies.
+    assert plated[:, 0].min() < bare[:, 0].min() - 0.15
+    middle = holding.shape("grip", 0.8).middle
+    inner = [np.hypot(*(p[np.abs(p[:, 1]) < 1.6] - middle)[:, [0, 2]].T).min() for p in (bare, plated)]
+    assert abs(inner[0] - inner[1]) < 0.1
+
+
+def test_a_wide_sleeve_stays_when_the_fist_in_it_goes():
+    def tube(radius, low, high, open_, first):
+        """Points along and around a wrist, in finger's breadths, and the triangles between them."""
+        along, turn = np.meshgrid(np.arange(low, high, 0.25), np.linspace(-np.pi, np.pi, 48, endpoint=False), indexing="ij")
+        i, j = np.meshgrid(np.arange(len(along) - 1), np.arange(open_, 48), indexing="ij")
+        k = lambda i, j: (first + i * 48 + j % 48).ravel()  # noqa: E731
+        faces = np.concatenate([np.stack([k(i, j), k(i + 1, j), k(i, j + 1)], axis=1), np.stack([k(i, j + 1), k(i + 1, j), k(i + 1, j + 1)], axis=1)])
+        return along.ravel(), turn.ravel(), np.full(along.size, radius), faces
+
+    # The sleeve is cut open at the front, ends below the wrist and hangs on the knuckles by one corner.
+    arm = tube(1.2, -3, 6, 0, 0)
+    sleeve = tube(3.0, -3, 5, 12, len(arm[0]))
+    along, turn, off = (np.concatenate([arm[i], sleeve[i]]) for i in range(3))
+    faces = np.concatenate([arm[3], sleeve[3], [[33 * 48 + 20, 34 * 48 + 20, len(arm[0]) + 31 * 48 + 20]]])
+    points = np.stack([off * np.cos(turn), -along, off * np.sin(turn)], axis=1)
+    alone = np.arange(len(points)) < len(arm[0])
+    mine = holding._limb(points, faces, np.ones(len(points), bool), along, off, turn)
+    cloth = np.unique(sleeve[3])
+    assert mine[alone].all() and mine[cloth].mean() < 0.02
+    # An arm without a sleeve is an arm all over.
+    assert holding._limb(points, faces, alone, along, off, turn)[alone].all()
+
+
+def test_nothing_of_the_drawn_fist_is_left_however_large_it_was(art, tmp_path):
+    shutil.copytree(art / "axe", tmp_path / "ogre")
+    mesh = person(((0.63, 0.82, -0.12), (0.63, 0.82, 0.12), 0.09))
+    mesh.export(tmp_path / "ogre" / "body" / "mesh.glb")
+    for name, colour, side in (("front", FRONT, 1), ("back", BACK, -1)):
+        silhouette(mesh, colour, side).save(tmp_path / "ogre" / "body" / f"{name}.png")
+    data, report = embody.preview(parse(BODY + AXE + HANDS + 'phase a idle body 0.8 1 "a"\n'), tmp_path / "ogre")
+    clip = Pose(data)
+    points, (_, weights, owner, names) = posed(clip, 0.0), skin_of(clip)
+    entry = clip.doc["accessors"][next(m for m in clip.doc["meshes"] if m["name"] == "figure")["primitives"][0]["indices"]]
+    corners = np.frombuffer(clip.blob, "<u4", entry["count"], clip.doc["bufferViews"][entry["bufferView"]]["byteOffset"])
+    shown = np.isin(np.arange(len(points)), corners)
+    for side in ("right", "left"):
+        fore, wrist = clip.world("forearm_" + side, 0)[:3, :3], clip.world("hand_" + side, 0)[:3, 3]
+        arm = shown & ((weights * (owner == names.index("forearm_" + side))).sum(axis=1) > 0.99)
+        assert arm.sum() > 500 and ((points[arm] - wrist) @ -fore[:, 1]).max() < 0.5 * report["hands"]["finger_m"]
+
+
+def test_a_drawn_fist_holds_a_weapon_beside_it_and_lets_it_turn(art):
+    """What the line is for. Without it nothing changed."""
+    data, report = embody.preview(parse(BODY + SWORD + SHIELD + MOVES), art / "sword")
+    clip = Pose(data)
+    assert "hands" not in report and (clip.ids["weapon"], "rotation") in clip.tracks
+    assert [clip.doc["nodes"][i]["name"] for i in clip.doc["skins"][0]["joints"]] == list(embody.BONES)
+
+
+def test_wrists_stay_within_what_a_wrist_does(knight, woodcutter):
+    limits = embody.resolve_settings().get("hold")
+    for data, _ in (knight, woodcutter):
+        clip = Pose(data)
+        for i in range(0, len(clip.times), 5):
+            fore, hand = (clip.world(name, i)[:3, :3] for name in ("forearm_right", "hand_right"))
+            straight = holding.GRIP.T @ (0, -1.0, 0)
+            bent = np.degrees(np.arccos(np.clip(-fore[:, 1] @ hand @ straight, -1, 1)))
+            # Not as far as it goes to the side and to the back at once.
+            assert bent < max(*np.abs(limits["aside"]), *np.abs(limits["bend"])) + 4
+
+
+def test_a_hand_stays_outside_a_body_that_is_stouter_than_the_motion_thinks():
+    turn, height = (m.ravel() for m in np.meshgrid(np.linspace(0, 2 * np.pi, 90), np.linspace(-0.3, 0.3, 40)))
+    barrel = np.column_stack([0.25 * np.sin(turn), height, 0.25 * np.cos(turn)])
+    # A wing behind a gap that a hand fits into does not push it away.
+    wing = np.column_stack([np.repeat(np.linspace(-0.9, -0.5, 60), 5), np.tile(np.linspace(-0.2, 0.2, 5), 60), np.zeros(300)])
+    pitch, count = 0.02, 80
+    scene = SimpleNamespace(ids={"body": 0, "chest": 1}, doc={"nodes": [{"translation": (0, 1, 0), "children": [1]}, {"translation": (0, 0.2, 0)}]})
+    task = SimpleNamespace(trunk={"chest": np.concatenate([barrel, wing]), "body": np.zeros((0, 3))}, pitch=pitch)
+    # It is led past close to the middle, from the right side of the body to its front.
+    way = np.linspace(-1, 1, count)
+    asked = np.column_stack([-0.2 - 0.25 * way * (way < 0) * -1, 0 * way, 0.15 + 0.3 * np.maximum(way, 0)])
+    spot = holding._outside(scene, task, [{}] * count, asked)
+    far = np.hypot(spot[:, 0], spot[:, 2])
+    assert np.hypot(asked[:, 0], asked[:, 2]).min() < 0.26 and far.min() > 0.25 + 1.5 * pitch
+    assert np.linalg.norm(np.diff(spot, axis=0), axis=1).max() < 0.03
+    beside = np.tile((-0.38, 0.0, 0.0), (count, 1))
+    assert np.allclose(holding._outside(scene, task, [{}] * count, beside), beside)
+
+
+def test_the_second_hand_closes_on_the_haft_and_opens_beside_it(woodcutter):
+    data, report = woodcutter
+    clip = Pose(data)
+    assert report["hands"]["second_hand"]["moments"] > 0.5 and report["hands"]["second_hand"]["off_m"] < 0.02
+    scale = _accessor(clip.doc, clip.blob, clip.tracks[clip.ids["grip_left"], "scale"]["output"], "VEC3")[:, 0]
+    open_ = _accessor(clip.doc, clip.blob, clip.tracks[clip.ids["rest_left"], "scale"]["output"], "VEC3")[:, 0]
+    assert np.allclose(scale + open_, 1.001) and scale[0] == 1
+    pitch, mine = report["hands"]["finger_m"], fingers(clip, "left", "grip")
+    for i in np.flatnonzero(scale > 0.5)[::12]:
+        points = posed(clip, clip.times[i])[mine]
+        world = clip.world("weapon", i)
+        inside = (points - world[:3, 3]) @ world[:3, :3]
+        middle = np.median(inside[:, 1])
+        beside = inside[np.abs(inside[:, 1] - middle) < pitch]
+        assert abs(middle) > 3.5 * pitch and closed(beside[np.hypot(beside[:, 0], beside[:, 2]) < 0.06]) < 60
+
+
+def test_an_arrow_is_only_there_while_a_hand_draws_it_and_the_hand_stops_at_the_body(archer):
+    data, report = archer
+    clip = Pose(data)
+    arrow, string = (_accessor(clip.doc, clip.blob, clip.tracks[clip.ids[name], "scale"]["output"], "VEC3")[:, 0] for name in ("arrow", "hook_right"))
+    assert np.array_equal(arrow > 0.5, string > 0.5) and 0.05 < (arrow > 0.5).mean() < 0.3
+    assert arrow[0] < 0.01 and arrow[-1] < 0.01
+    mine = fingers(clip, "right", "hook")
+    _, weights, owner, names = skin_of(clip)
+    trunk = (weights * np.isin(owner, [names.index("chest"), names.index("head")])).sum(axis=1) > 0.9
+    for i in np.flatnonzero(arrow > 0.5)[3::4]:
+        body = posed(clip, clip.times[i])
+        nock = clip.world("arrow", i)[:3, 3]
+        assert np.linalg.norm(body[mine] - nock, axis=1).min() < 1.2 * report["hands"]["finger_m"]
+        assert np.linalg.norm(body[trunk] - nock, axis=1).min() > 1.2 * report["hands"]["finger_m"]
+    assert report["hands"]["second_hand"]["draw_m"] > 0.15
+
+
+def test_a_loose_strap_does_not_keep_the_arm_from_the_shield():
+    disc = trimesh.creation.cylinder(radius=0.4, height=0.05).subdivide().subdivide().subdivide()
+    strap = trimesh.creation.box((0.02, 0.02, 0.3)).apply_translation((0.05, 0.1, -0.17))
+    both = trimesh.util.concatenate([disc, strap])
+    inner = holding.inside(both.vertices, both.faces, 0.025)
+    assert both.vertices[:, 2].min() < -0.3 and abs(inner[:, 2].min() + 0.025) < 0.01
+    assert np.ptp(inner[:, 0]) > 0.7

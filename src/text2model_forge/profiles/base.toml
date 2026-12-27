@@ -480,6 +480,11 @@ stretch = 1.03                        # around the body
 lies = [15.0, 45.0]                   # degrees the trunk leans: up to the first the cloth hangs from it, from the second on it lies on the legs
 sits = [60.0, 85.0]                   # the same for the angle between the trunk and a thigh
 
+[hold]                                # WIRED -- hands with fingers, see src/text2model_forge/asset_language/holding.py
+aside = [-34.0, 52.0]                 # degrees a wrist bends to the thumb and to the little finger
+bend = [-50.0, 55.0]                  # to the palm and to the back of the hand
+turn = 82.0                           # about the forearm, to either side
+
 [deliver]                             # WIRED -- program build, see src/text2model_forge/asset_language/packing.py
 picture_quality = 90                  # of a picture that a pack delivers as a JPEG
 

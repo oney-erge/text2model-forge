@@ -17,10 +17,10 @@ from PIL import Image
 
 from ..articulation.motion import dense_to_sparse
 from ..articulation.skeletons import fit_template, template
-from ..articulation.volume_weights import _sample_surface, voxelize
+from ..articulation.volume_weights import voxelize
 from ..hashing import sha256_file, sha256_json
 from ..settings import resolve_settings
-from . import biped, combat, drape, folk
+from . import biped, combat, drape, folk, holding
 from .armour import STEEL
 from .folk import Build
 from .kit_mesh import Scene
@@ -398,7 +398,7 @@ def build_for(joints: Joints, posture: Build) -> Build:
     )
 
 
-def _skeleton(scene, joints: Joints, build: Build):
+def _skeleton(scene, joints: Joints, build: Build, grip=GRIP):
     """Kit joints for the body and the world transforms they have in the A-pose it was sculpted in."""
     rise = joints.chest - joints.hip
     scene.node("body", "body", at=(0, build.hip, 0))
@@ -428,7 +428,7 @@ def _skeleton(scene, joints: Joints, build: Build):
         bind["arm_" + side] = (top, turn)
         bind["forearm_" + side] = ((top + wrist) / 2, turn)
         # A hanging fist holds a haft level, pointing forward. The kit's hand frame has that haft along +Y.
-        bind["hand_" + side] = (wrist, turn @ GRIP)
+        bind["hand_" + side] = (wrist, turn @ grip)
     return bind
 
 
@@ -567,14 +567,10 @@ def beside(vertices, faces, fist: float) -> tuple[float, float] | None:
     flag tied to a pike or a lamp that came out deeper than it was drawn moves the middle away from the shaft, and the hand closed
     on air beside it. What runs through most of the length is a shaft; a second handle or a tassel at that height is not. A thing
     may have several, as shears have two grips, and it is enough that the hand has hold of one."""
-    from scipy.ndimage import binary_dilation, binary_fill_holes, label
+    from scipy.ndimage import binary_dilation, label
 
     cell = fist / 4
-    at = np.floor(_sample_surface(vertices, faces, cell / 2) / cell).astype(int)
-    low = at.min(axis=0) - 1
-    slices = np.zeros((at.max(axis=0) - low + 2)[[1, 0, 2]], bool)  # by height, then x and z
-    slices[tuple((at - low)[:, [1, 0, 2]].T)] = True
-    slices = np.stack([binary_fill_holes(one) for one in slices])
+    slices, low = holding.sections(vertices, faces, cell)
     marks, count = label(slices[max(0, -4 - low[1]):max(0, 4 - low[1])].any(axis=0), np.ones((3, 3)))
     if not count:
         return None
@@ -664,18 +660,29 @@ def clearance(arm, shield, near):
     return float(max(needs)) if needs else None
 
 
-def _equip(scene, joints: Joints, slot, spec, folder, forearm, program):
-    """Mount one painted prop. `forearm` holds the skin of the left forearm and fist in that joint's frame."""
+def _prop(joints: Joints, slot, spec, folder, program):
+    """One painted prop with its grip at the origin, ready to be mounted."""
+    if slot == "bow":
+        return _bow(folder, program.tone)
+    # A hand with fingers looks for the shaft and the edge itself, and what the program wants beyond that comes on top.
+    roll = 0.0 if program.hands and slot != "shield" else spec.roll
+    return painted_prop(folder, spec.size, spec.grip, roll, program.tone, depth(spec), None if slot == "shield" else FIST * joints.height)
+
+
+def _equip(scene, joints: Joints, slot, spec, prop, forearm, program, seat=None, inner=None):
+    """Mount one painted prop. `forearm` holds the skin of the left forearm and fist in that joint's frame. `seat` is the place in the
+    hand for a hand with fingers, and `inner` the side of a shield that touches such a hand. Without them a thing sits in a closed fist
+    straight on from the forearm."""
+    v, coat = prop
     reach = PALM * joints.height
     parent = PROPS[slot]
     if slot == "shield":
         fore = np.linalg.norm(np.subtract(joints.wrist, joints.shoulder)) / 2
         at = np.array([0.075 * joints.height * 0.6, -0.8 * fore, 0.0])
-        v, coat = painted_prop(folder, spec.size, spec.grip, spec.roll, program.tone, depth(spec))
         # Push the shield out along its own face until its inner side clears the arm and the fist behind it.
         tilt = combat._r(MOUNT, 0)
         behind = (forearm - at) @ tilt
-        gap = clearance(behind, v, 0.012 * joints.height)
+        gap = clearance(behind, v if inner is None else inner, 0.012 * joints.height)
         if gap is None:
             gap = 0.05 * joints.height
         scene.node(slot, slot, parent, tuple(float(x) for x in at + tilt[:, 2] * gap))
@@ -683,12 +690,9 @@ def _equip(scene, joints: Joints, slot, spec, folder, forearm, program):
     else:
         # Undo the grip angle used when the hand was bound: the fist hangs along the forearm.
         out = GRIP.T @ (0, -reach, 0)
-        scene.node(slot, slot, parent, tuple(float(x) for x in out))
+        scene.node(slot, slot, parent, tuple(float(x) for x in (out if seat is None else seat)))
     if slot == "bow":
-        v, coat = _bow(folder, program.tone)
         biped._size(scene, "bow", spec.size / (2 * folk.BOW_TIP[0]))
-    elif slot != "shield":
-        v, coat = painted_prop(folder, spec.size, spec.grip, spec.roll, program.tone, depth(spec), FIST * joints.height)
     paint_mesh(scene, slot, v, coat, glow=program.glow)
     return {"slot": slot, "length_m": spec.size, "triangles": len(coat.faces), **coat.report}
 
@@ -774,15 +778,21 @@ def preview(program: Program, art: Path):
     body = parts["body"]
     height = body.sculpt.size
     raw, faces, own = _made(art / "body" / "mesh.glb")
-    vertices, joints = measure(raw, faces, height, body.landmarks, held=any(slot in parts for slot in PROPS))
+    carries = any(slot in parts for slot in PROPS)
+    vertices, joints = measure(raw, faces, height, body.landmarks, held=carries)
+    # Hands that hold nothing stay as they were drawn, as open claws, paws or the tips of wings.
+    fingers = program.hands if carries else None
     coat = _painted(art / "body", vertices, faces, program.tone, own=own)
+    props = {slot: _prop(joints, slot, parts[slot].sculpt, art / slot, program) for slot in PROPS if slot in parts}
+    if fingers:
+        joints, size = holding.wrists(vertices, joints, fingers.wide)
     build = build_for(joints, folk.BUILDS.get(body.shape, folk.PLATE))
     if "bow" in parts:
         build = replace(build, gear=parts["bow"].sculpt.size / (2 * folk.BOW_TIP[0]))
     # The string and arrow of a bow are the only kit shapes left, so only they need finishes. They are as worn as the drawn bow beside them.
     wood = parts["bow"].paint if "bow" in parts else "#6E4A2E"
     scene = Scene(program, {"timber": (wood, 0.0, 0.8), "quiver": ("#8F897C", 0.0, 0.8), STEEL: ("#7F878E", 0.3, 0.5), "ivory": ("#B5AB92", 0.0, 0.7)})
-    bind = _skeleton(scene, joints, build)
+    bind = _skeleton(scene, joints, build, holding.GRIP if fingers else GRIP)
 
     def solve(points, triangles):
         if body.drape:
@@ -792,28 +802,72 @@ def preview(program: Program, art: Path):
         return _weights(points, triangles, joints, bind)
 
     order, weights, binding = bound(solve, vertices, faces, own)
-    elbow, turn = bind["forearm_left"]
-    arm = np.isin(order, [BONES.index("forearm_left"), BONES.index("hand_left")])
-    forearm = (vertices[(weights * arm).sum(axis=1) > 0.5] - elbow) @ turn
-    bones, follow, cloth = BONES, None, {}
+    forearm = _forearm(bind, vertices, order, weights)
+    bones, follow, cloth, hands = BONES, None, {}, {}
     if body.drape:
         bones, vertices, coat, order, weights, hung, cloth = draped(scene, body.drape, joints, bind, vertices, coat, order, weights, *drape.limbs(vertices, faces, joints))
         again = {s.phase for s in program.sheets if s.loop} | {p.id for p in program.phases if p.action == "idle" or p.action in combat.STRIDES}
         follow = lambda poses, intervals, clock: drape.swing(scene, hung, joints, bind, poses, intervals, clock, again)  # noqa: E731
+    seats, inner, settle = {}, None, None
+    if fingers:
+        grips, kinds = holding.taken(program, {slot: (v * build.gear if slot == "bow" else v, prop.source[prop.faces]) for slot, (v, prop) in props.items()}, size.pitch)
+        bones, vertices, coat, order, weights, hands = holding.fitted(scene, size, bind, (bones, vertices, coat, order, weights), kinds)
+        forearm = _forearm(bind, vertices, order, weights)
+        trunk = {name: vertices[(weights * (order == BONES.index(name))).sum(axis=1) > 0.5] - bind[name][0] for name in ("body", "chest", "head")}
+        seats, follow = _held(scene, program, build, size.pitch, props, grips, kinds, parts, trunk, hands, follow)
+        if "shield" in props:
+            v, prop = props["shield"]
+            inner = holding.inside(v, prop.source[prop.faces], size.pitch)
+        settle = lambda pose: pose  # noqa: E731
     skinned(scene, bones, bind, vertices, coat, order, weights, program.glow)
-    equipment = [_equip(scene, joints, slot, parts[slot].sculpt, art / slot, forearm, program) for slot in PROPS if slot in parts]
+    equipment = [_equip(scene, joints, slot, parts[slot].sculpt, prop, forearm, program, seats.get(slot), inner if slot == "shield" else None) for slot, prop in props.items()]
     if "bow" in parts:
         _bowstring(scene)
     held = {"right": "weapon" if "weapon" in parts else None, "left": next((s for s in ("bow", "offhand") if s in parts), None)}
-    intervals = biped._motion(scene, program, build, _wrists(scene, held), follow)
+    intervals = biped._motion(scene, program, build, settle or _wrists(scene, held), follow)
     data = scene.pack()
     return data, {
         "revision": program.revision, "source_sha256": hashlib.sha256(data).hexdigest(), "status": "unreviewed preview",
         "kit": "embody-v1", "parts": dict(scene.bindings), "intervals": intervals, "clip": program.asset if intervals else None,
-        "triangles": len(faces) + sum(e["triangles"] for e in equipment),
+        "triangles": len(coat.faces if fingers else faces) + sum(e["triangles"] for e in equipment),
         "joints": {k: v if isinstance(v, float) else list(v) for k, v in joints.__dict__.items()},
-        "paint": coat.report, "binding": binding, "equipment": equipment, **({"drape": cloth} if cloth else {}),
+        "paint": coat.report, "binding": binding, "equipment": equipment, **({"drape": cloth} if cloth else {}), **({"hands": hands} if hands else {}),
     }
+
+
+def _forearm(bind, vertices, order, weights):
+    """The skin of the left forearm and its fist, in that joint's frame."""
+    elbow, turn = bind["forearm_left"]
+    arm = np.isin(order, [BONES.index("forearm_left"), BONES.index("hand_left")])
+    return (vertices[(weights * arm).sum(axis=1) > 0.5] - elbow) @ turn
+
+
+def _held(scene, program, build, pitch, props, grips, kinds, parts, trunk, report, after):
+    """Lay what a figure carries into hands with fingers. Changes `props`. Returns their places in the hands and what closes the hands
+    in every pose, before `after` moves the clothes."""
+    seats, slots = {}, {"right": "weapon" if "weapon" in props else None, "left": next((slot for slot in ("bow", "offhand", "shield") if slot in props), None)}
+    offsets = {side: holding.within(kind, radius, pitch, side) for side in slots for kind, radius in list(kinds[side].items())[-1:]}
+    shelf = 0.0
+    for side, slot in slots.items():
+        if slot not in grips:
+            continue
+        v, coat = props[slot]
+        if slot == "bow":
+            offsets[side] = seats[slot] = offsets[side] - grips[slot].at
+            shelf = float(np.quantile(v[np.abs(v[:, 1]) < 0.03, 0], 0.98)) + 0.008
+        else:
+            seats[slot] = offsets[side]
+            props[slot] = holding.laid(v, grips[slot]), coat
+    report["things"] = {slot: {"radius_m": round(grip.radius, 4), "moved_m": round(float(np.linalg.norm(grip.at)), 3)} for slot, grip in grips.items()}
+    task = holding.Task(slots, offsets, build.palm, pitch, {side: grips[slot].single for side, slot in slots.items() if slot in ("weapon", "offhand")}, grips["weapon"].ends if "weapon" in grips else (0.0, 0.0), shelf * build.gear, build.gear, trunk)
+    limits = resolve_settings().get("hold")
+
+    def follow(poses, intervals, clock):
+        blows = [(i["start_s"], i["contact_s"], i["end_s"]) for i in intervals if "strike" in i]
+        poses = holding.solve(scene, task, holding.Limits(**limits), poses, np.array(clock), blows, report)
+        return after(poses, intervals, clock) if after else poses
+
+    return seats, follow
 
 
 def _bowstring(scene):

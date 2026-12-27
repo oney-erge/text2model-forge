@@ -41,6 +41,14 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **Hands that hold.** `hands with fingers` gives a sculpted figure hands with four fingers and a thumb in place of the fists it was
+  drawn with, in the same size and with the skin or glove that was drawn, closed around the shaft of what it holds. A fist drawn in steel becomes a
+  gauntlet of plates. A weapon finds its own shaft, thickness and edge and lies in the fist the right way round. Every blow lands with
+  the edge in the plane of its swing, and who stands holds a sword upright. Hands stay outside a stout body and a wrist bends as far as
+  a wrist does. The second hand closes on a haft, an archer's
+  fingers take the string and stop at the body, an arrow is there only while the string is held, and a shield lies against the arm.
+  A figure that carries nothing keeps its hands, claws or paws as they were drawn.
+  Programs without the line come out the same to the byte.
 - **Long clothes hang and swing.** `drape body` cuts a robe, a skirt or the tails of a coat off the legs of a sculpted body and hangs
   them from its waist. They keep the shape they were drawn in, follow late, are pushed out by the legs, stop at the ground, and lie on
   someone who falls. A hand that was grown together with the robe is cut free, so a raised arm no longer pulls it up. All of it is

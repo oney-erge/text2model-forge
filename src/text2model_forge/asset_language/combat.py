@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from math import acos, asin, atan2, cos, hypot, pi, radians, sin, tan
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -702,6 +703,16 @@ def _string(pose, actor, nock, loaded):
         pose[name, "scale"] = np.array([1.0, float(np.linalg.norm(span)), 1.0])
     pose["arrow", "translation"] = np.array([0, 0, nock])
     pose["arrow", "scale"] = np.full(3, 1.0 if loaded else 0.001)
+
+
+def joins(program) -> bool:
+    """Does the left hand ever go to the weapon in the right one?"""
+    shapes = {p.id: p.shape for p in program.parts}
+    if "weapon" not in shapes or {"shield", "offhand", "bow"} & set(shapes):
+        return False
+    own = {a.id: ("swing", None) for a in program.attacks}
+    actor, both = SimpleNamespace(shapes=shapes, strikes={**STRIKES, **own}), TWO_HANDED | {a.id for a in program.attacks if a.both}
+    return bool(program.stance and STANCES[program.stance].both) or any(score(actor, p.action, p.strike) in both for p in program.phases if p.action == "swing")
 
 
 def body_frame(turn, lean, roll):
