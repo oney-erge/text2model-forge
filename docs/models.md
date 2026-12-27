@@ -10,7 +10,7 @@ Three parts of Text2Model Forge can be used by themselves, without Studio. I bui
 
 ![Eight requests on four characters](assets/models/forge-text-to-motion.webp)
 
-*Eight requests on a knight that Text2Model Forge generated, on two free characters by Quaternius and on a mannequin by Mesh2Motion. I chose these clips, and the tests are on the [model card](https://huggingface.co/oneyerge/forge-text-to-motion).* [A short video](https://youtu.be/0KguonjcGWM) shows the three of them.
+*Eight requests on a knight that Text2Model Forge generated, on two free characters by Quaternius and on a mannequin by Mesh2Motion. I chose these clips, and the tests are on the [model card](https://huggingface.co/oneyerge/forge-text-to-motion).* [A short video](https://youtu.be/aS49RtcflrE) shows the three of them.
 
 ## Forge Held Item Finder
 

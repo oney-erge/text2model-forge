@@ -27,7 +27,9 @@ Moved word for word from the old plan on 15 December 2026; the newest programme 
 - **The exam by eye, counted again (17:30), and more strictly.** The clips of 15:30 had been passed with crossing legs in the walks, so the numbers of that entry are too good. Made and looked at again with this step: of the 60 plain
   requests on five characters 53 look right. The misses: the dance on all five (the owner's verdict on the same motion: horrible), and the orc's sit and kick. A "turns around" now goes 141 degrees on three characters instead of 186,
   because the first try crosses its feet and is refused; counted as right, but short. The 14 further requests were not counted again. The number is no longer quoted to users: the model page says what works and what does not.
-- **Kneels on one knee** went down on both, though others of the eight tries did as asked. Repaired next (`check.unclear`), with a full turn.
+- **Kneels on one knee (17:55)** went down on both, though others of the eight tries did as asked: nothing looked for the raised knee. In 270 recorded windows the other knee is higher by 15.5% of the height in the middle. The choice now
+  prefers such a try (`check.unclear`): the knight gets his third try (17%) and the woman her fifth (23%).
+- **Turns around (17:55)** is chosen by how close it ends to 180 degrees. The woman turns 198 now instead of 144. The ranger and the mannequin stay at 141, because their fuller turns cross the feet and are refused. No training for either.
 
 **26 December, 15:30: the hips were tipped in every run and every sword swing; the final exam by eye.**
 

@@ -241,3 +241,41 @@ def test_the_floor_is_not_asked_of_an_action_in_the_air() -> None:
     assert "through the floor" in named(None) and "through the floor" in named("walk_forward")
     assert "through the floor" not in named("dive") and "through the floor" not in named("swim")
 
+
+def test_who_is_asked_to_kneel_on_one_knee_keeps_the_other_up() -> None:
+    """26 December: a knight asked to kneel on one knee was handed over on both, though others of its eight tries did as asked."""
+    spec = make_rig("humanoid", seed=4)
+    at = {joint.semantic: n for n, joint in reversed(list(enumerate(spec.joints)))}
+
+    def kneeling(raised: bool) -> MotionClip:
+        clip = MotionClip.rest(spec, 30)
+        for side in "lr":
+            up = raised and side == "l"
+            for bone, degrees in (("thigh", -90.0 if up else 0.0), ("calf", 90.0)):
+                clip.rotations[:, at[f"{bone}_{side}"]] = [np.sin(np.radians(degrees) / 2), 0.0, 0.0, np.cos(np.radians(degrees) / 2)]
+        return clip
+
+    said = "A person kneels down on one knee."
+    assert C.unclear(spec, "crouch", said, kneeling(True)) == pytest.approx(0.0)
+    assert C.unclear(spec, "crouch", said, kneeling(False)) == pytest.approx(0.9)                # less than a fault, as for the others
+    assert C.unclear(spec, "crouch", "A person crouches.", kneeling(False)) == 0.0
+    assert C.soundest(spec, "crouch", said, [kneeling(False), kneeling(True)])[1] < C.soundest(spec, "crouch", said, [kneeling(False), kneeling(True)])[0]
+
+
+def test_who_turns_around_ends_up_facing_back() -> None:
+    """26 December: the woman's "turns around" was handed over at 144 degrees, though another of her tries made 198."""
+    spec = make_rig("humanoid", seed=4)
+    root = next(n for n, joint in enumerate(spec.joints) if joint.parent_id is None)
+
+    def turned(degrees: float) -> MotionClip:
+        clip = MotionClip.rest(spec, 60)
+        half = np.radians(np.linspace(0, degrees, 60)) / 2
+        clip.rotations[:, root] = np.stack([np.zeros(60), np.zeros(60), np.sin(half), np.cos(half)], axis=1)
+        return clip
+
+    said = "A person turns around, turning left."
+    assert C.unclear(spec, "turn", said, turned(185)) == 0.0 and C.unclear(spec, "turn", said, turned(-185)) == 0.0
+    assert C.unclear(spec, "turn", said, turned(0)) == pytest.approx(0.9)
+    assert 0.0 < C.unclear(spec, "turn", said, turned(140)) < C.unclear(spec, "turn", said, turned(90))
+    assert C.unclear(spec, "turn", said, turned(290)) > C.unclear(spec, "turn", said, turned(140))            # spun on past it
+    assert C.unclear(spec, "turn", "A person turns to the left.", turned(90)) == 0.0
