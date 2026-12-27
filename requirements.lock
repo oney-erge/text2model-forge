@@ -282,9 +282,9 @@ pydantic-core==2.50.5 \
     --hash=sha256:fa66340c6d3e08a276803812e7665312dfc75dd24eedfa8e09f18a0f8e3e0e8f \
     --hash=sha256:feb8c87dbc4684777ddafbf37c922d9e2748272ba61e362ebf85db73ebda6234
     # via pydantic
-trimesh==5.2.3 \
-    --hash=sha256:363a1a7d51f4d1ba264c2b867c2316e06251031864832dd25781abbd6ffd984d \
-    --hash=sha256:62261e77e19a89014be4c1a68069a062a7ecabb07ce6c7526040f52453a2c827
+trimesh==5.2.6 \
+    --hash=sha256:157a7a72b69928e3664e308635e9ab70cd494fa49d6dbaab8882b6d1e65a7ae4 \
+    --hash=sha256:f2ddfe848cc820a70f33a97223cc927b680a71c12037322dd8b8093f8b699e3f
     # via text2model-forge
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
