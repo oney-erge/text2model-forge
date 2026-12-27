@@ -27,6 +27,7 @@ import os
 import shlex
 from functools import cache
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from time import monotonic
 
 from PIL import Image
@@ -336,20 +337,42 @@ def _bytes(file, name: str, quality: int) -> bytes:
     return file if isinstance(file, bytes) else encoded(file, Path(name).suffix, quality)
 
 
+def _replace(target: Path, data: bytes):
+    """A failed write must leave the previous file readable."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = NamedTemporaryFile(dir=target.parent, prefix=".forge-", suffix=".tmp", delete=False)
+    try:
+        with temp:
+            temp.write(data)
+        Path(temp.name).replace(target)
+    finally:
+        Path(temp.name).unlink(missing_ok=True)
+
+
 def _deliver(root: Path, files: dict[str, bytes], before: list[str]) -> int:
-    """Write the files that changed and take away those of an earlier build that are no longer made. Returns how many were written."""
+    """Only retire recorded files and their engine metadata. Validate the whole list before writing."""
+    root = root.resolve()
+
+    def destination(name):
+        relative = Path(name)
+        path = root / relative
+        if (relative.anchor or ".." in relative.parts or not relative.parts or path.resolve() != path
+                or not path.resolve().is_relative_to(root) or path.is_dir()):
+            raise ValueError(f"unsafe delivery path {name}")
+        return path
+
+    targets = {destination(name): data for name, data in files.items()}
+    if len(targets) != len(files):
+        raise ValueError("duplicate delivery path")
+    obsolete = {destination(name) for name in before} - targets.keys()
+    metadata = {destination(str(path.relative_to(root)) + ".meta") for path in obsolete}
     written = 0
-    for name, data in files.items():
-        target = root / name
-        # A game engine imports every file that changes, so one that is the same stays untouched.
+    for target, data in targets.items():
         if not target.is_file() or target.read_bytes() != data:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+            _replace(target, data)
             written += 1
-    # What is no longer made would stay in the game unused, with the notes an engine keeps beside it.
-    for old in set(before) - set(files):
-        for path in (root / old, *(root / old).parent.glob(f"{Path(old).name}.*")):
-            path.unlink(missing_ok=True)
+    for path in (obsolete | metadata) - targets.keys():
+        path.unlink(missing_ok=True)
     return written
 
 
@@ -386,11 +409,12 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
         raise ValueError(f"two programs would be delivered to {', '.join(twice)}")
     chosen = [member for member in found if not only or member["name"] in only]
     # Every program is asked before the first is drawn, so nothing fails hours later that its text could have told.
-    wanted, refused = {}, []
+    wanted, refused, programs = {}, [], {}
     needs_scipy = []
     for member in chosen:
         try:
             program = read(member["program"])
+            programs[member["name"]] = program
             wanted[member["name"]] = _wanted(program)
             if any(p.id == "body" and p.sculpt and p.kind == "skin" for p in program.parts):
                 needs_scipy.append(member["name"])
@@ -399,7 +423,11 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
     if refused:
         raise ValueError("\n".join(refused))
     if dry_run:
-        return {"pack": pack, "status": "dry_run", "readers": readers, "members": [{"name": m["name"], "delivers": wanted[m["name"]], "to": m["to"]} for m in chosen]}
+        from .build_estimate import estimate
+
+        totals, details = estimate(programs, work, stop_after)
+        return {"pack": pack, "status": "dry_run", "readers": readers, "estimate": totals,
+                "members": [{"name": m["name"], "delivers": wanted[m["name"]], "to": m["to"], "estimate": details[m["name"]]} for m in chosen]}
     index = work / "pack.json"
     before = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
     if before and (before.get("pack"), _out_from(work, before.get("out", ""))) != (pack, root):
@@ -416,10 +444,18 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
         return {"pack": pack, "status": "blocked", "failed": failed, "retry_only": sorted(failed),
                 "members": [{"name": m["name"]} | ({"failed": failed[m["name"]]} if m["name"] in failed else {}) for m in chosen]}
     if stop_after != "files":
-        from .look_pages import drawings
+        from .look_pages import drawing_notes, drawings
 
-        shown = [(f"{member['name']}, {part.id}", work / "art" / member["name"] / part.id) for member in chosen for part in read(member["program"]).parts if part.sculpt or part.picture]
-        return {"pack": pack, "status": "drawn" if stop_after == "drawings" else "modelled", "look": drawings(shown, work / "look"), "members": [{"name": m["name"]} for m in chosen]}
+        shown, checks = [], {}
+        for name, program in programs.items():
+            folder = work / "art" / name
+            notes = drawing_notes(program, folder)
+            for part in program.parts:
+                if part.sculpt or part.picture:
+                    title = f"{name}, {part.id}"
+                    shown.append((title, folder / part.id))
+                    checks[title] = notes[part.id]
+        return {"pack": pack, "status": "drawn" if stop_after == "drawings" else "modelled", "look": drawings(shown, work / "look", checks=checks), "members": [{"name": m["name"]} for m in chosen]}
     known = {member["name"]: member for member in before.get("members", [])}
     quality = resolve_settings().get("deliver.picture_quality")
     # The reader goes first: it is the one that knows the files this build is about to write.
@@ -434,7 +470,7 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
 
     def record():
         index.parent.mkdir(parents=True, exist_ok=True)
-        index.write_text(json.dumps({"schema_version": 1, "pack": pack, "out": _out_seen_from(work, root), "status": "needs_review", "readers": read_by, "members": [known[m["name"]] for m in found if m["name"] in known]}, indent=2) + "\n", encoding="utf-8")
+        _replace(index, (json.dumps({"schema_version": 1, "pack": pack, "out": _out_seen_from(work, root), "status": "needs_review", "readers": read_by, "members": [known[m["name"]] for m in found if m["name"] in known]}, indent=2) + "\n").encode("utf-8"))
 
     record()
     for member in chosen:

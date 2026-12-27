@@ -139,12 +139,18 @@ def register(subparsers) -> None:
     match = verbs.add_parser("compare", help="put finished sprite sets side by side at one scale and name the ones that do not match")
     match.add_argument("sprites", type=Path, nargs="+", help="output folders of program sprites")
     match.add_argument("--out", type=Path, required=True, help="folder for compare.png and compare.json")
+    from .program import FACING
+
     compare_files = verbs.add_parser("audit-sprites", help="compare saved sprite models and images with a delivery without rebuilding")
     compare_files.add_argument("source", type=Path)
     compare_files.add_argument("--work", type=Path, required=True)
     compare_files.add_argument("--out", type=Path, required=True)
     compare_files.add_argument("--only", action="append", metavar="NAME")
     compare_files.add_argument("--grips", action="store_true", help="measure held objects on sculpted figures")
+
+    compare_files.add_argument("--contacts", type=Path, help="new directory for contact previews from saved work")
+    compare_files.add_argument("--direction", action="append", choices=tuple(FACING), help="preview direction, repeat in play order")
+    compare_files.add_argument("--body-pixels", type=int, default=76, help="nominal body height in contact previews")
 
     whole = verbs.add_parser("build", help="draw, model, render and finish a program or a pack of programs, and deliver the files a game loads")
     whole.add_argument("source", type=Path, help="a program, or a pack file that lists programs and where their work goes")
@@ -680,11 +686,11 @@ def _run(args):
         made = sculpt(program, args.out, parts=args.part, stop_after=args.stop_after, comfy_url=args.comfy_url,
                       dry_run=args.dry_run, tries=args.tries, review=args.review)
         if not args.dry_run and (args.tries or args.stop_after == "drawing"):
-            from .look_pages import drawings
+            from .look_pages import drawing_notes, drawings
 
             # These wait for somebody to choose or to agree, so they are shown as large as that takes.
             tried = [(part, args.out / part / "tries" / seed) for part, about in made["parts"].items() for seed in about.get("tries", ())]
-            made["look"] = drawings(tried or [(part, args.out / part) for part in made["parts"]], args.out / "look")
+            made["look"] = drawings(tried or [(part, args.out / part) for part in made["parts"]], args.out / "look", checks=drawing_notes(program, args.out))
         return made
     if args.verb == "sprites":
         from .spriting import sprites
@@ -705,7 +711,8 @@ def _run(args):
     if args.verb == "audit-sprites":
         from .sprite_audit import audit
 
-        return audit(args.source, args.work, args.out, only=args.only, measure=args.grips)
+        return audit(args.source, args.work, args.out, only=args.only, measure=args.grips,
+                     contacts=args.contacts, directions=args.direction, body_pixels=args.body_pixels)
     if args.verb == "build":
         from .packing import build
 
