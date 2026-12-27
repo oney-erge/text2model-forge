@@ -261,6 +261,10 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Changed
 
+- **The Unity reader makes all controllers in one go.** Each new controller cost Unity a refresh of the whole project, about a
+  second in a project with 28,000 files. `Animate` now creates their files together, fills them and saves once.
+  `ForgeSprites.Together` is public, so a game can put its own prefabs of the figures into one go as well. Built that way in
+  Unity 6000.5, 223 figures play as before.
 - **A blow gets its pictures.** An action that plays once (a blow, a flinch, a fall) is no longer drawn at an even pace, where
   a fast blow had one frame and the pose after it five or six that were alike. Its frames stand where the figure has moved
   equally far from each to the next, the `contact` frame stays on the moment the blow lands, and the wind-up and the recovery
