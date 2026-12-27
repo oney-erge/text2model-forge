@@ -106,12 +106,17 @@ def spread(times, spans, clock, far):
     return moments, [b - a for a, b in zip(edges, edges[1:])]
 
 
+# Fourteen ways out of a point: along the axes and along the diagonals.
+AROUND = [Vector(way) for way in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1), *((a, b, c) for a in (1, -1) for b in (1, -1) for c in (1, -1)))]
+
+
 class Watch:
     """What no picture says by itself: how far the figure moves between two moments, and how much of what it holds
     the rest of it covers."""
 
     def __init__(self, figure, held, count):
         self.things = [o for o in figure.objects if o.type == "MESH"]
+        self.tall = float(np.ptp(np.concatenate(corners(self.things))[:, 2])) or 1.0
 
         def part(thing):
             """The held part a thing belongs to: itself, or what it hangs from."""
@@ -173,6 +178,32 @@ class Watch:
             found[name] = [sum(clear) for clear in free]
         return found
 
+    def sunk(self, deep):
+        """For each held part, how many of its points lie inside something else of the figure, deeper than the share `deep` of the
+        figure's height: a point is inside what closes around it on every side."""
+        deep *= self.tall
+        graph, found = bpy.context.evaluated_depsgraph_get(), {}
+        for name, (points, others) in self.asked.items():
+            places = [thing.matrix_world @ thing.evaluated_get(graph).data.vertices[index].co for thing, index in points]
+            under = [False] * len(places)
+            for other in others:
+                into = other.matrix_world.inverted()
+                turn, size = into.to_3x3(), max(other.matrix_world.to_scale())
+                rays = [(turn @ way).normalized() for way in AROUND]
+                for i, place in enumerate(places):
+                    if under[i]:
+                        continue
+                    own, near = into @ place, None
+                    for ray in rays:
+                        hit, spot, _, _ = other.ray_cast(own, ray, depsgraph=graph)
+                        if not hit:
+                            near = None
+                            break
+                        far = (spot - own).length * size
+                        near = far if near is None else min(near, far)
+                    under[i] = near is not None and near > deep
+            found[name] = sum(under)
+        return found
 
 class Trail:
     """The streak a blade leaves in the air: the strip its outer half swept over during the last moments."""
@@ -493,7 +524,7 @@ def main(folder):
     trail = Trail(job["trail"], figure) if job.get("trail") else None
     marks, masks = Marks(job["masks"], figure) if job.get("masks") else None, {}
     solid = [o for o in figure.objects if o.type == "MESH"]
-    watch, lasts, seen, spent = Watch(figure, job.get("held", ()), job.get("seen_points", 0)), {}, {}, {"motion": 0.0, "seen": 0.0}
+    watch, lasts, seen, sunk, spent = Watch(figure, job.get("held", ()), job.get("seen_points", 0)), {}, {}, {}, {"motion": 0.0, "seen": 0.0}
     began = time.perf_counter()
 
     def marked(stage, point):
@@ -519,6 +550,7 @@ def main(folder):
             sheet["times"], lasts[sheet["name"]] = spread(even, sheet["spans"], clock, watch.far(clock))
             spent["motion"] += time.perf_counter() - start
         covered = seen.setdefault(sheet["name"], {name: {turn: [] for turn in stage.turns} for name in watch.asked})
+        within = sunk.setdefault(sheet["name"], {name: [] for name in watch.asked})
         release = sheet.get("release")
         if release and weapon is None:
             raise ValueError("release needs a weapon mesh")
@@ -536,6 +568,8 @@ def main(folder):
             for name, free in watch.seen(stage.towards).items():
                 for turn, count in zip(stage.turns, free):
                     covered[name][turn].append(0 if detached and name == release["part"] else count)
+            for name, count in (watch.sunk(job["inside"]) if job.get("inside") else {}).items():
+                within[name].append(0 if detached and name == release["part"] else count)
             spent["seen"] += time.perf_counter() - start
             if index == sheet["contact"]:
                 # Where the arrow leaves, or the far end of the weapon when its blow lands or its spell goes out.
@@ -564,7 +598,7 @@ def main(folder):
     spent = {key: round(seconds, 2) for key, seconds in {**spent, "whole": time.perf_counter() - began}.items()}
     (folder / "rendered.json").write_text(json.dumps({
         "blender": bpy.app.version_string, "frames": frames, "masks": masks, "launch_m": launch, "tip_m": tips,
-        "lasts": lasts, "seen": seen, "seen_points": job.get("seen_points", 0), "spent_s": spent,
+        "lasts": lasts, "seen": seen, "sunk": sunk, "seen_points": job.get("seen_points", 0), "spent_s": spent,
     }), encoding="utf-8")
 
 

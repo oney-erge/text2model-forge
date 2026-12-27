@@ -16,7 +16,7 @@ from PIL import Image, ImageChops, ImageStat
 
 from ..paths import as_written
 
-LIMITS = ("hidden", "jump", "same", "loose", "alone")  # of [sprites] in the profile: from when on a measure is a sentence
+LIMITS = ("hidden", "sunk", "jump", "same", "loose", "alone")  # of [sprites] in the profile: from when on a measure is a sentence
 OFF = {"loose": "a part of the figure touches the rest of it nowhere in {}", "alone": "the figure is elsewhere in {} only"}
 SOLID = 128  # from this opacity on a pixel belongs to the figure. The soft rim around it does not join two pieces
 
@@ -158,7 +158,7 @@ def _rows(frames: Sequence[int]) -> str:
 def found(sheets: Sequence[dict], settings) -> list[tuple[str, dict, int]]:
     """What a person should look at before a figure goes into a game: a plain sentence, and the sheet and the frame that show
     it worst. One sentence names every direction that shows the same fault of a sheet."""
-    hidden, jump, same, *off = (settings.get(f"sprites.{name}") for name in LIMITS)
+    hidden, sunk, jump, same, *off = (settings.get(f"sprites.{name}") for name in LIMITS)
     told: dict[tuple, list[tuple]] = {}
     for sheet in sheets:
         said = []  # a sentence, the frame it is about and how bad that is
@@ -173,6 +173,10 @@ def found(sheets: Sequence[dict], settings) -> list[tuple[str, dict, int]]:
                 # One frame can be most of an action: the pose after a blow is held, and it is one picture now.
                 held = f", for {sum(sheet['seconds'][i] for i in gone):.2f} of {sum(sheet['seconds']):.2f} seconds" if sheet.get("seconds") else ""
                 said.append((f"the {part['part']} is hidden in {_rows(gone)}{held}", gone[len(gone) // 2], 0.0))
+            # It is in the body from wherever one looks, so every direction says the same.
+            if under := [i for i, share in enumerate(part.get("inside", ())) if share > sunk]:
+                worst = max(under, key=part["inside"].__getitem__)
+                said.append((f"the {part['part']} is in the body in {_rows(under)}, up to {100 * part['inside'][worst]:.0f} of 100 of its points", worst, 0.0))
         if sheet.get("streak") == 0:
             said.append(("no frame shows the streak of the blade", sheet.get("contact") or 0, 0.0))
         if sheet["largest_step"] > jump:

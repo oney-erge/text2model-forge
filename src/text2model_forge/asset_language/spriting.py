@@ -252,7 +252,7 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     script = resource_root() / "blender" / "render_program_sprites.py"
     asked = {
         **seen_by, "grow": grow, "largest": largest, "most": settings.get("sprites.picture_pixels"), "samples": settings.get("sprites.samples"), "shadow_steps": settings.get("sprites.shadow_steps"), "light": _lamps(program, settings), **_trail(program), **_masks(program),
-        "moments_between": settings.get("sprites.moments_between"), **({**_held(program), "seen_points": settings.get("sprites.seen_points")} if settings.get("sprites.seen_points") else {}), "sheets": job,
+        "moments_between": 0 if program.pace == "even" else settings.get("sprites.moments_between"), **({**_held(program), "seen_points": settings.get("sprites.seen_points"), "inside": settings.get("sprites.inside")} if settings.get("sprites.seen_points") else {}), "sheets": job,
     }
     made_from = _made_from({**asked, "portrait": program.portrait, "mask_scale": settings.get("sprites.mask_scale"), "limits": [settings.get("sprites.preferred_sheet"), settings.get("sprites.largest_sheet")], "shortest": settings.get("sprites.shortest")}, model, script)
     measures = measured_from(settings)
@@ -315,7 +315,9 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
         if program.masks:
             facts["mask"] = f"masks/{entry['name']}_{turn}.png"
             pack_mask(marks, facts, pivot, settings.get("sprites.mask_scale")).save(out / facts["mask"], optimize=True)
-        covered = [{"part": part, **shares(counts[turn], seen.get("seen_points", 0))} for part, counts in seen.get("seen", {}).get(entry["name"], {}).items()]
+        under = seen.get("sunk", {}).get(entry["name"], {})
+        covered = [{"part": part, **shares(counts[turn], seen.get("seen_points", 0)), **({"inside": [round(count / seen["seen_points"], 3) for count in under[part]]} if part in under else {})}
+                   for part, counts in seen.get("seen", {}).get(entry["name"], {}).items()]
         return {
             "sheet": entry["name"], "direction": turn, "file": name, "frames": len(frames), "fps": entry["fps"], "loop": entry["loop"],
             "seconds": seconds(len(frames), entry["fps"], entry["contact"], seen.get("lasts", {}).get(entry["name"]), settings.get("sprites.shortest")),

@@ -989,6 +989,8 @@ class Task:
     shelf: float  # how far beside the middle of the bow the arrow lies
     gear: float  # size of the bow against the kit's own
     trunk: dict  # the skin of the hips, the chest and the head, in the axes of these joints
+    firm: dict | None = None  # side: the axes of the shaft and the edge of what it holds, as the thing was drawn; it does not turn in the fist
+    guard: np.ndarray | None = None  # points on a shield that hangs on the left forearm, in its own axes
 
 
 def taken(program, props, pitch):
@@ -1030,9 +1032,22 @@ def inside(vertices, faces, pitch):
     return np.column_stack([(np.argwhere(seen) + low + 0.5) * cell, np.maximum(depth, deep)[seen]])
 
 
+def spread(vertices, faces, spacing):
+    """Points all over a thing, about `spacing` apart: one for every cell of that width in which its surface lies. A shape of many
+    small triangles gives a point for each of them otherwise, and a shield had forty thousand."""
+    points = _sample_surface(vertices, faces, spacing)
+    _, first = np.unique(np.floor(points / spacing).astype(int), axis=0, return_index=True)
+    return points[np.sort(first)]
+
+
+def drawn(grip: Grip):
+    """The axes of a thing in a fist, as the thing was drawn: across, along its shaft and where its edge looks."""
+    return _hands(grip.along, grip.ahead)
+
+
 def laid(vertices, grip: Grip):
     """A thing with its shaft in the middle of the fist, along +Y, and its edge ahead, along +Z."""
-    return (vertices - grip.at) @ _hands(grip.along, grip.ahead)
+    return (vertices - grip.at) @ drawn(grip)
 
 
 def within(kind, radius, pitch, side):
@@ -1042,6 +1057,8 @@ def within(kind, radius, pitch, side):
 
 LOOSE = Limits((-10, 16), (-12, 22), 55)  # an empty hand
 LIFT = 5  # finger's breadths, at most, by which a fist goes to a better place on the way of its shaft
+CLEAR = 0.5  # finger's breadths between a shield and the body it is carried in front of
+FAR = 10  # finger's breadths, at most, by which an arm carries a shield further out than the kit does
 LONG = 8  # palms of the kit from the fist to the place on a weapon whose way counts
 OVER = -2.35  # finger's breadths from the arrow of a bow to the middle of the fist below it
 
@@ -1101,6 +1118,13 @@ def _edge(scene, poses, place, hand, single, size, clock, blows):
     return held, [round(float(np.degrees(apart(at, rest)))) for *_, at in found]
 
 
+def _as_moved(axes, wanted):
+    """How far a thing is turned about its shaft in a fist with the axes `axes`, so that it lies as near as it can to `wanted`: the
+    axes it has where the motion holds it, for every pose. Nothing is decided here, so a blade shows the side the motion shows."""
+    x, z = axes[..., 0], axes[..., 2]
+    return np.unwrap(np.arctan2(_dot(x, wanted[..., 2]) - _dot(z, wanted[..., 0]), _dot(x, wanted[..., 0]) + _dot(z, wanted[..., 2])))
+
+
 def _girth(points, pitch, sectors=24):
     """How far the skin of a trunk is from its middle, by height and direction, with the breadth of a fist to every side. What stands
     out behind a gap that a hand fits into, such as a wing, does not count. Returns the table, the height of its first row and the middle."""
@@ -1150,6 +1174,57 @@ def _outside(scene, task: Task, poses, spot):
     return spot + _even(push, 1.5)
 
 
+def _clear(scene, task: Task, poses, arm: _Arm, upper, fore):
+    """How the upper arm that carries a shield has to lie so that the shield is not in the body. Returns it with how far the shield
+    moves for it at most.
+
+    The kit's own body is slim, and a stout one would stand in its own shield. The forearm keeps its slope, so the shield looks
+    where it looked. It goes straight away from the middle of the chest, where it was carried before, only further out."""
+    from scipy.ndimage import map_coordinates
+    from scipy.spatial.transform import Rotation
+
+    node = scene.doc["nodes"][scene.ids["shield"]]
+    mount = Rotation.from_quat(node.get("rotation", (0, 0, 0, 1))).as_matrix()
+    points = np.array(node["translation"], float) + (np.array(node.get("scale", (1, 1, 1)), float) * task.guard) @ mount.T
+    worlds = drape._worlds(scene, poses, tuple(task.trunk))
+    chest, origin = worlds["chest"]
+    tables = {name: _girth(skin, task.pitch) for name, skin in task.trunk.items() if len(skin) >= 100}
+    hangs, carried = -arm.upper * upper[..., 1], np.einsum("nij,kj->nki", fore, points)
+
+    def lies(shift):
+        return arm.upper * _unit(hangs + shift)
+
+    def deep(shift):
+        """How deep the deepest point of the shield is under the skin, at every moment."""
+        place = origin[:, None] + np.einsum("nij,nkj->nki", chest, (arm.shoulder + lies(shift))[:, None] + carried)
+        worst = np.zeros(len(poses))
+        for name, (table, low, middle) in tables.items():
+            turn, at = worlds[name]
+            inside = np.einsum("nji,nkj->nki", turn, place - at[:, None])
+            flat = inside[..., [0, 2]] - middle
+            far = np.hypot(flat[..., 0], flat[..., 1])
+            ring = np.column_stack([table[:, -1], table, table[:, 0]])
+            where = inside[..., 1] / task.pitch - low - 0.5, (np.arctan2(flat[..., 0], flat[..., 1]) / (2 * np.pi) + 0.5) * (ring.shape[1] - 2) + 0.5
+            skin = map_coordinates(ring, where, order=1, mode="nearest")
+            worst = np.maximum(worst, np.where(skin > 0, np.maximum(skin + CLEAR * task.pitch - far, 0), 0).max(axis=1))
+        return worst
+
+    way = arm.shoulder + hangs + carried.mean(axis=1)
+    if "chest" in tables:
+        way[:, [0, 2]] -= tables["chest"][2]
+    way[:, 1] = 0
+    way = _unit(_even(_unit(way), 3.0))
+    low, high = np.zeros(len(poses)), np.full(len(poses), FAR * task.pitch)
+    for _ in range(8):
+        half = (low + high) / 2
+        still = deep(half[:, None] * way) > 0
+        low, high = np.where(still, half, low), np.where(still, high, half)
+    shift = _early(np.where(deep(0 * way) > 0, high, 0)) * way
+    axis = np.cross(_unit(hangs), _unit(lies(shift)))
+    angle = np.arctan2(np.linalg.norm(axis, axis=1), _dot(_unit(hangs), _unit(lies(shift))))
+    return Rotation.from_rotvec(_unit(axis) * angle[:, None]).as_matrix() @ upper, float(np.linalg.norm(lies(shift) - hangs, axis=1).max())
+
+
 def _drawn(scene, task: Task, poses, spot, way, nock, start):
     """How far a bow can be drawn: until the hand on its string meets the body. `way` is where the arrow goes."""
     from scipy.ndimage import minimum_filter1d
@@ -1187,17 +1262,44 @@ def _raised(arm: _Arm, task: Task, limits, spot, along, pole):
     return spot + (calm * _even(moved, 4.0))[:, None] * along
 
 
+def _in_a_blow(clock, blows, ease=0.25):
+    """How much each moment belongs to a blow: all of it from early in the wind-up until late on the way back."""
+    much = np.zeros(len(clock))
+    for start, lands, stop in blows:
+        much = np.maximum(much, np.minimum(_smooth((clock - start) / (ease * (lands - start) + 1e-9)), _smooth((stop - clock) / (ease * (stop - lands) + 1e-9))))
+    return much
+
+
+def _leaning(hand, along, much):
+    """The turn in the axes of a hand that lays its shaft on the line `along` by the shortest way, as far as `much` says."""
+    from scipy.spatial.transform import Rotation
+
+    line = _unit(np.einsum("nji,nj->ni", hand, along))
+    axis = np.column_stack([line[:, 2], 0 * line[:, 0], -line[:, 0]])
+    angle = np.arctan2(np.linalg.norm(axis, axis=1), line[:, 1])
+    return Rotation.from_rotvec(_unit(axis) * (much * angle)[:, None]).as_matrix()
+
+
+def _times(a, b):
+    """The turn `b` and then `a`, as quaternions x, y, z, w."""
+    (x1, y1, z1, w1), (x2, y2, z2, w2) = a.T, b.T
+    return np.column_stack([w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2, w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2, w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2])
+
+
 def solve(scene, task: Task, limits: Limits, poses, clock, blows, report):
     """Close the hands on what they hold in every pose of a clip. `clock` tells when each of them is, and `blows` when a strike starts,
     meets its target and ends.
 
     The kit says where a thing is and where it points. It holds it with a rigid fist straight in front of the forearm. Here the
-    wrist, the elbow and the other hand are found that hold it there."""
+    wrist, the elbow and the other hand are found that hold it there. A wrist goes only so far. Between two blows the thing gives
+    way and lies in the fist. In a blow it keeps the line of its stroke, which is what is seen of a blow from afar, and its shaft
+    leans in the fist by what the wrist could not do, as a hand lets a sword go forward in a cut."""
     from scipy.spatial.transform import Rotation
 
     turns = lambda name: Rotation.from_quat(np.array([pose[name, "rotation"] for pose in poses], float)).as_matrix()  # noqa: E731
     count, nothing = len(poses), np.zeros(len(poses))
-    meant, asked, arms, hands, things = {}, {}, {}, {}, {}
+    meant, asked, arms, hands, things, lines, leans = {}, {}, {}, {}, {}, {}, {}
+    struck = _in_a_blow(clock, blows)
     for side, s in SIDES:
         arm = arms[side] = _Arm(scene, side, s, task.offsets[side])
         upper = turns("arm_" + side)
@@ -1215,14 +1317,16 @@ def solve(scene, task: Task, limits: Limits, poses, clock, blows, report):
         mix = lambda one, two: tuple(b + (a - b) * hold for a, b in zip(one, two))  # noqa: E731
         now = Limits(mix(limits.aside, LOOSE.aside), mix(limits.bend, LOOSE.bend), LOOSE.turn + (limits.turn - LOOSE.turn) * hold)
         hand, elbow, wrist, frame = _held(arms[side], spot, _unit(along), asked[side][0], now, wish, sure)
-        hands[side], things[side] = (hand, frame, elbow), (wrist + hand @ arms[side].offset, hand)
+        lines[side] = _unit(along)
+        leans[side] = _leaning(hand, lines[side], struck) if task.hands[side] in ("weapon", "offhand") else np.broadcast_to(np.eye(3), hand.shape)
+        hands[side], things[side] = (hand, frame, elbow), (wrist + hand @ arms[side].offset, hand @ leans[side])
 
     def to(side, spot, along, much):
         """What the kit asks of a hand, led over to another place where it helps to hold something."""
         _, place, axes = asked[side]
         return place + _fading(spot - place, much), axes[..., 1] + _fading(along - axes[..., 1], much)
 
-    helps, gap, turned_in, shifts = nothing, nothing[:0], {}, {}
+    helps, gap, turned_in, shifts, carried = nothing, nothing[:0], {}, {}, {}
     thrown = np.array([pose.get(("weapon", "scale"), (1.0,))[0] < 0.5 for pose in poses], float)
     if task.hands["left"] == "bow":
         start = task.gear * combat.BOW_TIP[1]
@@ -1270,18 +1374,30 @@ def solve(scene, task: Task, limits: Limits, poses, clock, blows, report):
             close("left", *to("left", on, shaft, helps), helps)
             away = things["left"][0] - held
             gap = np.linalg.norm(away - _dot(away, shaft)[:, None] * shaft, axis=1)[helps > 0.99]
-        # A shield hangs on the forearm, and that stays as it is.
+        # A shield hangs on the forearm, which keeps its slope. The arm carries it where the body leaves room.
         elif task.hands["left"] != "shield":
             close("left", asked["left"][1], asked["left"][2][..., 1], nothing + (task.hands["left"] is not None))
+        elif task.guard is not None and len(task.guard):
+            upper = turns("arm_left")
+            fore = upper @ turns("forearm_left")
+            carried["arm_left"], moved = _clear(scene, task, poses, arms["left"], upper, fore)
+            report["shield_carried_out_m"] = round(moved, 3)
+            carried["forearm_left"] = np.swapaxes(carried["arm_left"], 1, 2) @ fore
     for side, single in task.single.items():
-        angle, shifts[side] = _edge(scene, poses, things[side][0], things[side][1], single, task.palm, clock, blows)
+        if task.firm:
+            # The kit holds a thing as it was drawn, in the axes of its hand.
+            angle, shifts[side] = _as_moved(things[side][1], asked[side][2] @ task.firm[side]), []
+        else:
+            angle, shifts[side] = _edge(scene, poses, things[side][0], things[side][1], single, task.palm, clock, blows)
         turned_in[side], slot = angle[0], task.hands[side]
-        about = np.column_stack([angle * 0, np.sin(angle / 2), angle * 0, np.cos(angle / 2)])
+        lean = Rotation.from_matrix(leans[side]).as_quat()
+        lean *= np.where(lean[:, 3:] < 0, -1.0, 1.0)
+        about = _times(lean, np.column_stack([angle * 0, np.sin(angle / 2), angle * 0, np.cos(angle / 2)]))
         scene.doc["nodes"][scene.ids[slot]]["rotation"] = about[0].tolist()
-        if np.ptp(angle) > 1e-6:
+        if np.ptp(about, axis=0).max() > 1e-6:
             for pose, value in zip(poses, about):
                 pose[slot, "rotation"] = value
-    turned = {"hand_" + side: np.broadcast_to(GRIP, (count, 3, 3)) for side, _ in SIDES if side not in hands}
+    turned = {**carried, **{"hand_" + side: np.broadcast_to(GRIP, (count, 3, 3)) for side, _ in SIDES if side not in hands}}
     for side, (hand, frame, elbow) in hands.items():
         way = _unit(arms[side].shoulder - elbow)
         upper = np.stack([frame[..., 0], way, np.cross(frame[..., 0], way)], axis=-1)
@@ -1303,6 +1419,10 @@ def solve(scene, task: Task, limits: Limits, poses, clock, blows, report):
     most = lambda values: round(float(np.max(values)), 3)  # noqa: E731
     holding = [side for side in things if task.hands[side]]
     report["turned_from_the_motion_deg"] = {side: most(np.degrees(np.arccos(np.clip(_dot(things[side][1][..., 1], asked[side][2][..., 1]), -1, 1)))) for side in holding}
+    blow = struck > 0.99
+    off = lambda one, two: np.degrees(np.arccos(np.clip(_dot(one, two), -1, 1)))  # noqa: E731
+    report["off_the_stroke_deg"] = {side: most(off(things[side][1][..., 1], lines[side])[blow]) for side in task.single if blow.any()}
+    report["shaft_in_the_fist_deg"] = {side: most(off(things[side][1][..., 1], hands[side][0][..., 1])) for side in task.single}
     report["edge_from_the_knuckles_deg"] = {side: round(float(np.degrees(angle))) for side, angle in turned_in.items()}
     report["edge_shifts_for_a_blow_deg"] = shifts
     report["moved_from_the_motion_m"] = {side: most(np.linalg.norm(things[side][0] - meant[side], axis=1)) for side in holding}

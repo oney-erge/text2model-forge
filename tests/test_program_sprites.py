@@ -278,7 +278,9 @@ for sheet in whole["sheets"]:
 # What is measured: the figure moves faster and faster, and from behind its body covers what it holds in the second frame.
 lasts = {s["name"]: [1.0 / (i + 1) for i in range(len(s["times"]))] for s in whole["sheets"] if s["spans"] and whole["moments_between"]}
 seen = {s["name"]: {part: {t: [0 if t == "north" and i == 1 else 40 for i in range(len(s["times"]))] for t in {**whole, **s.get("view", {})}["turns"]} for part in whole.get("held", [])} for s in whole["sheets"]}
-(folder / "rendered.json").write_text(json.dumps({"blender": "test", "frames": frames, "masks": masks, "launch_m": {}, "tip_m": {"attack": {t: [0.1, 1.2] for t in whole["turns"]}}, "lasts": lasts, "seen": seen, "seen_points": whole.get("seen_points", 0)}))
+# And in the third frame of the walk, a part of what it holds is in its body.
+sunk = {s["name"]: {part: [20 if s["name"] == "walk" and i == 2 else 1 for i in range(len(s["times"]))] for part in whole.get("held", [])} for s in whole["sheets"]} if whole.get("inside") else {}
+(folder / "rendered.json").write_text(json.dumps({"blender": "test", "frames": frames, "masks": masks, "launch_m": {}, "tip_m": {"attack": {t: [0.1, 1.2] for t in whole["turns"]}}, "lasts": lasts, "seen": seen, "sunk": sunk, "seen_points": whole.get("seen_points", 0)}))
 """
 
 
@@ -318,7 +320,7 @@ def test_the_manifest_says_what_was_measured(tmp_path, blender):
     data, report = biped.preview(program)
     summary = spriting.sprites(program, data, report, tmp_path / "s", blender="blender")
     job = json.loads((tmp_path / "s" / "job.json").read_text())
-    assert job["held"] == ["weapon"] and job["seen_points"] > 0 and job["moments_between"] > 0
+    assert job["held"] == ["weapon"] and job["seen_points"] > 0 and job["moments_between"] > 0 and 0 < job["inside"] < 0.1
     made = json.loads((tmp_path / "s" / "sprites.json").read_text())
     assert made["schema_version"] == spriting.SCHEMA == 4 and made["status"] == "needs_review" and summary["faults"] == made["faults"]
     for entry in made["sheets"]:
@@ -326,12 +328,15 @@ def test_the_manifest_says_what_was_measured(tmp_path, blender):
         assert len(entry["seconds"]) == entry["frames"] and math.isclose(sum(entry["seconds"]), entry["frames"] / entry["fps"], abs_tol=1e-4)
         assert math.isclose(sum(entry["seconds"][:entry.get("contact", 0)]), entry.get("contact", 0) / entry["fps"], abs_tol=1e-4)
         assert len(entry["steps"]) == entry["frames"] - (not entry["loop"]) and entry["equal_frames"] >= 1
-        assert entry["seen"] == [{"part": "weapon", "most": 0.833, "share": [float(entry["direction"] != "north" or i != 1) for i in range(entry["frames"])]}]
+        assert entry["seen"] == [{"part": "weapon", "most": 0.833, "share": [float(entry["direction"] != "north" or i != 1) for i in range(entry["frames"])],
+                                  "inside": [0.417 if entry["sheet"] == "walk" and i == 2 else 0.021 for i in range(entry["frames"])]}]
     walk, attack = (next(s for s in made["sheets"] if s["sheet"] == name) for name in ("walk", "attack"))
     # A cycle keeps its even pace. In the blow each frame is shorter than the one before, up to the contact and again after it.
     assert walk["seconds"] == sheet_making.seconds(8, 12.0) and len(set(walk["seconds"])) <= 2
     assert attack["seconds"][:4] == sorted(attack["seconds"][:4], reverse=True) and attack["seconds"][4:] == sorted(attack["seconds"][4:], reverse=True) and attack["seconds"][4] > attack["seconds"][3]
     assert "idle, north: the weapon is hidden in frame 1, for 0.17 of 0.67 seconds" in made["faults"] and any(fault.startswith("attack, north: the weapon is hidden in frame 1, for ") for fault in made["faults"])
+    # A point or two of a thing lie where it is held. What is in the body from one side is in it from every side.
+    assert [fault for fault in made["faults"] if "in the body" in fault] == ["walk, all directions: the weapon is in the body in frame 2, up to 42 of 100 of its points"]
     # A build is not stopped by what it finds, and a setting can turn the questions off.
     quiet = resolve_settings()
     quiet.values["sprites"] |= {"seen_points": 0, "moments_between": 0}
@@ -341,6 +346,23 @@ def test_the_manifest_says_what_was_measured(tmp_path, blender):
     even = json.loads((tmp_path / "even" / "sprites.json").read_text())
     assert "held" not in json.loads((tmp_path / "even" / "job.json").read_text()) and all("seen" not in entry for entry in even["sheets"])
     assert all(entry["seconds"] == sheet_making.seconds(entry["frames"], entry["fps"]) for entry in even["sheets"])
+
+
+def test_a_program_can_keep_every_sheet_at_an_even_pace(tmp_path, blender):
+    """Frames that follow the motion give a wind-up two long pictures and a swing many short ones. A set that wants every picture
+    of a blow to count says so."""
+    from text2model_forge.asset_language.syntax import expanded_source
+
+    program = parse(BASE + VIEWS + "pace even\n")
+    assert program.pace == "even" and parse(expanded_source(program)) == program and parse(BASE + VIEWS).pace is None
+    assert program.revision != parse(BASE + VIEWS).revision
+    with pytest.raises(ValueError):
+        parse(BASE + VIEWS + "pace quick\n")
+    data, report = biped.preview(program)
+    spriting.sprites(program, data, report, tmp_path / "s", blender="blender")
+    assert json.loads((tmp_path / "s" / "job.json").read_text())["moments_between"] == 0
+    made = json.loads((tmp_path / "s" / "sprites.json").read_text())
+    assert all(entry["seconds"] == sheet_making.seconds(entry["frames"], entry["fps"]) for entry in made["sheets"])
 
 
 def test_a_new_measure_is_asked_of_finished_sheets(tmp_path, blender, monkeypatch):

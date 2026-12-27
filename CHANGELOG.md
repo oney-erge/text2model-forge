@@ -15,8 +15,24 @@ period, minor versions may change experimental worker and UI contracts.
   The pinned TripoSG Windows environment baseline (`resources/environments/`) moves to Pillow 13.0.0 as well;
   like the rest of that stack it still needs a live qualification run before the worker is promoted.
 
+### Added
+
+- **`hands with fingers firm`** leaves a weapon in the fist as the motion turns it, as a figure without these hands holds it.
+  The edge that goes ahead in a blow made a blade a line from the front and from behind, and the head of an axe was gone.
+- **`pace even`** keeps every sheet of a program at an even pace. Frames that follow the motion gave a wind-up one or two long
+  pictures and a swing many short ones, and a small figure seemed to wait and to twitch.
+- **A sheet says when a held thing is in the body.** The points that are asked whether they are seen are also asked whether the
+  body closes around them (`inside` under `seen`, limits `sprites.inside` and `sprites.sunk`), and `faults` says it in a sentence.
+
 ### Fixed
 
+- **Hands with fingers turned every weapon away from its stroke.** What a wrist could not do, the weapon gave, in a blow as much
+  as at rest: on 202 figures of a game the weapon was more than 20 degrees off the line its stroke asked for at the worst moment,
+  38 degrees in the middle. In a blow the weapon keeps the line of its stroke now and its shaft leans in the fist instead
+  (`off_the_stroke_deg`, `shaft_in_the_fist_deg` in the report). Between two blows nothing changes.
+- **A stout figure stood in its own shield.** The arm of a shield was left as the motion had it, which is made for a slim body.
+  The forearm keeps its slope and the upper arm carries the shield further out until it clears the hips, the chest and the head
+  (`shield_carried_out_m`).
 - **No blade left its streak.** Since a sheet can have a camera of its own, the way of the blade was measured before the figure stood in
   the scene. Blender does not move what is not in the scene, so every blade counted as still and `trail` drew nothing. The figure stands
   there now while its way is measured. `sprites.json` says in how many frames a sheet shows its streak (`streak`), and none at all is a

@@ -219,10 +219,13 @@ def _temper(tokens) -> Temper:
 
 
 def _hands(tokens) -> Hands:
-    usage = "with fingers [wide SHARE]"
+    usage = "with fingers [wide SHARE] [firm]"
     if tokens[:2] != ["with", "fingers"]:
         raise ValueError(f"expected hands {usage}")
-    return Hands(**_named(tokens[2:], ("wide",), f"hands {usage}"))
+    rest = [word for word in tokens[2:] if word != "firm"]
+    if len(tokens) - len(rest) > 3:
+        raise ValueError(f"expected hands {usage}")
+    return Hands(**_named(rest, ("wide",), f"hands {usage}"), firm=len(tokens) - len(rest) == 3)
 
 
 def _mask(tokens, before: Mask | None = None) -> Mask:
@@ -300,7 +303,7 @@ def _stands(tokens) -> int | None:
 
 
 SHARED = {"tone": _tone, "light": _light, "glow": _glow, "temper": _temper, "hands": _hands, "stands": _stands, "trail": _trail, "portrait": _portrait, "size": _size, "path": _path, "model": _model}
-ONCE = {"style", "setting", "dress", "called", "stance", "kit", "look", *SHARED}  # said once in a program
+ONCE = {"style", "setting", "dress", "called", "stance", "pace", "kit", "look", *SHARED}  # said once in a program
 OWN = ONCE | {"camera", "drape"}  # and what a program says itself wins over a line it includes
 
 
@@ -726,7 +729,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     rows = [line("asset", program.version, program.asset, program.brief)]
     if program.reference_sha256:
         rows.append(line("reference", program.reference_sha256))
-    for name in ("kit", "look", "style", "setting", "dress", "called", "stance", "portrait"):
+    for name in ("kit", "look", "style", "setting", "dress", "called", "stance", "pace", "portrait"):
         if value := getattr(program, name):
             rows.append(line(name, value))
     if m := program.model:
@@ -740,7 +743,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     if m := program.temper:
         rows.append(line("temper", "weight", m.weight, "fury", m.fury, "crouch", m.crouch))
     if program.hands:
-        rows.append(line("hands", "with", "fingers", *(("wide", program.hands.wide) if program.hands.wide else ())))
+        rows.append(line("hands", "with", "fingers", *(("wide", program.hands.wide) if program.hands.wide else ()), *(("firm",) if program.hands.firm else ())))
     if g := program.glow:
         rows.append(line("glow", g.paint, "strength", g.strength, "reach", g.reach))
     if t := program.trail:
