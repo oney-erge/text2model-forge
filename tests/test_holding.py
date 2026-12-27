@@ -308,7 +308,8 @@ def test_wrists_stay_within_what_a_wrist_does(knight, woodcutter):
             fore, hand = (clip.world(name, i)[:3, :3] for name in ("forearm_right", "hand_right"))
             straight = holding.GRIP.T @ (0, -1.0, 0)
             bent = np.degrees(np.arccos(np.clip(-fore[:, 1] @ hand @ straight, -1, 1)))
-            assert bent < np.hypot(max(np.abs(limits["aside"])), max(np.abs(limits["bend"]))) + 3
+            # Not as far as it goes to the side and to the back at once.
+            assert bent < max(*np.abs(limits["aside"]), *np.abs(limits["bend"])) + 4
 
 
 def test_a_hand_stays_outside_a_body_that_is_stouter_than_the_motion_thinks():

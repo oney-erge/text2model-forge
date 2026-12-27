@@ -333,7 +333,7 @@ hands with fingers
 - The skin of the new hand is the one of the drawn fist: what the drawing shows of it is laid flat and put on again, with its spots, its contrast and its shine, and what it does not show is a mirror image of what is beside it. A fist whose lights are white and far brighter than the rest of it was drawn in steel and becomes a gauntlet, with plates over the back, the fingers and the wrist.
 - A wide sleeve that hangs around a fist stays where it is.
 - A weapon tells how it is held. Its shaft is measured where `grip` puts the hand: its middle, its direction, how thick it is, and where it ends in a pommel, a guard or a head. The hand moves by up to a finger and a half from there to a place where the shaft is even. The edge is the side to which the head of an axe sticks out, or the way in which a blade is widest. This takes the place of `roll`, which has no effect on a weapon in such a hand.
-- Wrists bend as far as `[hold]` of `profiles/base.toml` says. What a motion asks for beyond that, the weapon gives with the hand around it.
+- Wrists bend as far as `[hold]` of `profiles/base.toml` says, to one side or to the back, not both at once. What a motion asks for beyond that, the weapon gives with the hand around it.
 - Every blow lands with the edge in the plane of its swing, so a blade is seen broad from the side. The plane is measured from the way the head of the weapon goes. A thrust has none and keeps the turn of the stance, in which the broad side looks to the front. The weapon turns in the fist while it is raised and after the blow, never during the swing.
 - Who stands or walks holds a weapon as upright as the stance asks. Where a wrist cannot do that, the fist goes higher.
 - A hand stays outside the body. The motions were made for a slim one, so on a stout figure or one in thick armour the hand and what it holds move away from the trunk as far as needed, as long as both arms still reach.
@@ -341,7 +341,7 @@ hands with fingers
 - An archer's hand takes the string with bent fingers, draws it until it meets the body, and the other arm stretches. The arrow lies on the fist beside the bow and is there only while the string is held.
 - A shield lies against the arm that carries it. What is narrower than a hand on its inner side, such as a strap, is something the arm goes under.
 - Without a weapon, hands hang open, or are fists for a figure that strikes with them.
-- It takes about 3 to 10 seconds more for each figure. The model keeps its joints, and a hand that opens and closes has one more for each of its two shapes, such as `grip_left` and `rest_left`.
+- It takes about 5 to 10 seconds more for each figure. The model keeps its joints, and a hand that opens and closes has one more for each of its two shapes, such as `grip_left` and `rest_left`.
 - The hands are those of a person. Claws, paws and bare bones become fingers with skin on them, so a skeleton or a beast keeps its drawn fists.
 
 A sculpted fighter has no cape, separate head or helmet, since the body is one surface. Without the line above its fists stay closed. What is still missing is in [the list of gaps](gaps.md). Check the result from several sides before you use it: the status stays `needs_review` whatever the command prints.

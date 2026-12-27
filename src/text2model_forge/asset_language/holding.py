@@ -869,10 +869,15 @@ def _beyond(x, low, high):
     return np.maximum(x - high, 0) + np.maximum(low - x, 0)
 
 
-def _bound(x, low, high):
-    """An angle a joint can do. Small ones stay, and large ones come close to the most."""
-    most = np.where(x > 0, high, -low)
-    return x / (1 + (np.abs(x) / np.maximum(most, 1e-6)) ** 6) ** (1 / 6)
+def _strain(aside, bend, limits):
+    """How much a wrist is bent, where 1 is as far as it goes. It cannot be bent all the way to one side and all the way back at once."""
+    (a0, a1), (b0, b1) = limits
+    return np.hypot(aside / np.maximum(np.where(aside > 0, a1, -a0), 1e-6), bend / np.maximum(np.where(bend > 0, b1, -b0), 1e-6))
+
+
+def _bound(strain):
+    """What is left of an angle that asks so much of a joint. Small ones stay, and large ones come close to the most."""
+    return 1 / (1 + strain ** 6) ** (1 / 6)
 
 
 def _held(arm: _Arm, spot, along, pole, limits, wish=None, sure=None):
@@ -896,8 +901,9 @@ def _held(arm: _Arm, spot, along, pole, limits, wish=None, sure=None):
     hand, elbow, wrist, over = tried(turn, swivel, *(wide(v) for v in (along, basis, beside, spot, pole)))
     aside, bend, about, _ = (np.degrees(v) if v.ndim == 3 else v for v in arm.angles(hand, elbow, wrist))
     (a0, a1), (b0, b1), most = limits.aside, limits.bend, limits.turn
+    bends = (wide(a0), wide(a1)), (wide(b0), wide(b1))
     cost = (aside / 25) ** 2 + ((bend - 8) / 32) ** 2 + (about / 55) ** 2 + (np.degrees(swivel) / np.where(swivel < 0, 25, 40)) ** 2
-    cost = cost + (_beyond(aside, wide(a0), wide(a1)) / 6) ** 2 + (_beyond(bend, wide(b0), wide(b1)) / 6) ** 2 + (_beyond(about, -wide(most), wide(most)) / 6) ** 2 + (np.maximum(over, 0) / 0.01) ** 2
+    cost = cost + (50 * np.maximum(_strain(aside, bend, bends) - 1, 0) / 6) ** 2 + (_beyond(about, -wide(most), wide(most)) / 6) ** 2 + (np.maximum(over, 0) / 0.01) ** 2
     if wish is not None:
         off = np.degrees(np.arccos(np.clip(_dot(hand[..., 2], wide(_unit(wish - _dot(wish, along)[:, None] * along))), -1, 1)))
         cost = cost + wide(sure) * (off / 10) ** 2
@@ -920,7 +926,8 @@ def _held(arm: _Arm, spot, along, pole, limits, wish=None, sure=None):
     for _ in range(5):
         # What is asked of the wrist beyond its reach, the thing in the hand gives.
         aside, bend, about, frame = arm.angles(asked, elbow, wrist)
-        hand = arm.hand_for(frame, _bound(aside, near(a0), near(a1)), _bound(bend, near(b0), near(b1)), _bound(about, near(-most), near(most)))
+        less = _bound(_strain(aside, bend, ((near(a0), near(a1)), (near(b0), near(b1)))))
+        hand = arm.hand_for(frame, less * aside, less * bend, about * _bound(np.abs(about) / near(most)))
         elbow, wrist, _ = arm.bent(spot - hand @ arm.offset, pole, swivel)
     hand = _calm(hand, along)
     elbow, wrist, _ = arm.bent(spot - hand @ arm.offset, pole, swivel)
