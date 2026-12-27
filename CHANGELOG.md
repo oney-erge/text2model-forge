@@ -47,6 +47,7 @@ period, minor versions may change experimental worker and UI contracts.
   the edge in the plane of its swing, and who stands holds a sword upright. Hands stay outside a stout body and a wrist bends as far as
   a wrist does. The second hand closes on a haft, an archer's
   fingers take the string and stop at the body, an arrow is there only while the string is held, and a shield lies against the arm.
+  A figure that carries nothing keeps its hands, claws or paws as they were drawn.
   Programs without the line come out the same to the byte.
 - **Long clothes hang and swing.** `drape body` cuts a robe, a skirt or the tails of a coat off the legs of a sculpted body and hangs
   them from its waist. They keep the shape they were drawn in, follow late, are pushed out by the legs, stop at the ground, and lie on

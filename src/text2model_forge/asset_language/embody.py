@@ -778,18 +778,21 @@ def preview(program: Program, art: Path):
     body = parts["body"]
     height = body.sculpt.size
     raw, faces, own = _made(art / "body" / "mesh.glb")
-    vertices, joints = measure(raw, faces, height, body.landmarks, held=any(slot in parts for slot in PROPS))
+    carries = any(slot in parts for slot in PROPS)
+    vertices, joints = measure(raw, faces, height, body.landmarks, held=carries)
+    # Hands that hold nothing stay as they were drawn, as open claws, paws or the tips of wings.
+    fingers = program.hands if carries else None
     coat = _painted(art / "body", vertices, faces, program.tone, own=own)
     props = {slot: _prop(joints, slot, parts[slot].sculpt, art / slot, program) for slot in PROPS if slot in parts}
-    if program.hands:
-        joints, size = holding.wrists(vertices, joints, program.hands.wide)
+    if fingers:
+        joints, size = holding.wrists(vertices, joints, fingers.wide)
     build = build_for(joints, folk.BUILDS.get(body.shape, folk.PLATE))
     if "bow" in parts:
         build = replace(build, gear=parts["bow"].sculpt.size / (2 * folk.BOW_TIP[0]))
     # The string and arrow of a bow are the only kit shapes left, so only they need finishes. They are as worn as the drawn bow beside them.
     wood = parts["bow"].paint if "bow" in parts else "#6E4A2E"
     scene = Scene(program, {"timber": (wood, 0.0, 0.8), "quiver": ("#8F897C", 0.0, 0.8), STEEL: ("#7F878E", 0.3, 0.5), "ivory": ("#B5AB92", 0.0, 0.7)})
-    bind = _skeleton(scene, joints, build, holding.GRIP if program.hands else GRIP)
+    bind = _skeleton(scene, joints, build, holding.GRIP if fingers else GRIP)
 
     def solve(points, triangles):
         if body.drape:
@@ -806,7 +809,7 @@ def preview(program: Program, art: Path):
         again = {s.phase for s in program.sheets if s.loop} | {p.id for p in program.phases if p.action == "idle" or p.action in combat.STRIDES}
         follow = lambda poses, intervals, clock: drape.swing(scene, hung, joints, bind, poses, intervals, clock, again)  # noqa: E731
     seats, inner, settle = {}, None, None
-    if program.hands:
+    if fingers:
         grips, kinds = holding.taken(program, {slot: (v * build.gear if slot == "bow" else v, prop.source[prop.faces]) for slot, (v, prop) in props.items()}, size.pitch)
         bones, vertices, coat, order, weights, hands = holding.fitted(scene, size, bind, (bones, vertices, coat, order, weights), kinds)
         forearm = _forearm(bind, vertices, order, weights)
@@ -826,7 +829,7 @@ def preview(program: Program, art: Path):
     return data, {
         "revision": program.revision, "source_sha256": hashlib.sha256(data).hexdigest(), "status": "unreviewed preview",
         "kit": "embody-v1", "parts": dict(scene.bindings), "intervals": intervals, "clip": program.asset if intervals else None,
-        "triangles": len(coat.faces if program.hands else faces) + sum(e["triangles"] for e in equipment),
+        "triangles": len(coat.faces if fingers else faces) + sum(e["triangles"] for e in equipment),
         "joints": {k: v if isinstance(v, float) else list(v) for k, v in joints.__dict__.items()},
         "paint": coat.report, "binding": binding, "equipment": equipment, **({"drape": cloth} if cloth else {}), **({"hands": hands} if hands else {}),
     }

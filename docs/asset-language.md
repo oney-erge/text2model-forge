@@ -340,9 +340,9 @@ hands with fingers
 - The second hand closes on the shaft whenever a stance or a strike brings it there, and hangs open at other times. `spriting` puts a sentence under `faults` when it stays away.
 - An archer's hand takes the string with bent fingers, draws it until it meets the body, and the other arm stretches. The arrow lies on the fist beside the bow and is there only while the string is held.
 - A shield lies against the arm that carries it. What is narrower than a hand on its inner side, such as a strap, is something the arm goes under.
-- Without a weapon, hands hang open, or are fists for a figure that strikes with them.
+- A figure that carries nothing keeps its hands, paws or wings as they were drawn, so beasts can share the line with everyone else.
 - It takes about 5 to 10 seconds more for each figure. The model keeps its joints, and a hand that opens and closes has one more for each of its two shapes, such as `grip_left` and `rest_left`.
-- The hands are those of a person. Claws, paws and bare bones become fingers with skin on them, so a skeleton or a beast keeps its drawn fists.
+- The hands are those of a person. Claws and bare bones around a weapon become fingers with skin on them. Where that looks wrong, `without hands` keeps the drawn fists.
 
 A sculpted fighter has no cape, separate head or helmet, since the body is one surface. Without the line above its fists stay closed. What is still missing is in [the list of gaps](gaps.md). Check the result from several sides before you use it: the status stays `needs_review` whatever the command prints.
 

@@ -96,9 +96,11 @@ def test_the_line_is_read_and_written_and_older_programs_stay_as_they_were(tmp_p
     assert read(one) == plain
 
 
-def test_a_body_on_four_legs_has_no_hands():
-    with pytest.raises(ValueError, match="leave out the hands line"):
-        embody.checked(parse(BODY + "stands on four legs\n" + HANDS))
+def test_hands_that_hold_nothing_stay_as_they_were_drawn(art):
+    """Claws, paws and the tips of wings are not fists. So a set can share the line with its beasts."""
+    (said, report), (plain, _) = (embody.preview(parse(BODY + line + MOVES.replace("weapon", "body")), art / "sword") for line in (HANDS, ""))
+    assert "hands" not in report and Pose(said).blob == Pose(plain).blob
+    embody.checked(parse(BODY + "stands on four legs\n" + HANDS))
 
 
 @pytest.mark.parametrize("turn", [0, 90])
