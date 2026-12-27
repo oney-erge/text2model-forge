@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "namespace": "skirmish",
+  "targets": {
+    "lane": {
+      "directions": ["north", "northwest", "northeast"],
+      "views": {"idle": ["north", "northwest", "northeast", "south"]},
+      "required": {"attack": ["north"]},
+      "visibility": 0.15
+    }
+  },
+  "assets": {"squire": {"target": "lane"}},
+  "styles": {"dusk": {"background": "#292337", "words": "Warm light, muted earth colours"}},
+  "identities": {
+    "blade": {"asset": "things", "part": "sword"},
+    "guard": {"asset": "things", "part": "shield"}
+  },
+  "scenes": {
+    "equipment": {
+      "style": "dusk",
+      "to": "Cards/equipment.png",
+      "size": [768, 512],
+      "cast": [
+        {"identity": "guard", "box": [0.05, 0.12, 0.61, 0.90]},
+        {"identity": "blade", "box": [0.42, 0.05, 0.95, 0.90]}
+      ]
+    }
+  }
+}

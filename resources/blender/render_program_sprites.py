@@ -515,21 +515,30 @@ def main(folder):
             sheet["times"], lasts[sheet["name"]] = spread(even, sheet["spans"], clock, watch.far(clock))
             spent["motion"] += time.perf_counter() - start
         covered = seen.setdefault(sheet["name"], {name: {turn: [] for turn in stage.turns} for name in watch.asked})
+        release = sheet.get("release")
+        if release and weapon is None:
+            raise ValueError("release needs a weapon mesh")
         for index, moment in enumerate(sheet["times"]):
             path = folder / "frames" / f"{sheet['name']}_{index:03}"
             ground.location = (0.0, 0.0, 0.0)
             show(moment)
             # Forward is -Y after import. An action on the spot keeps its own lunge and stagger.
             ground.location = (0.0, -hips().y if sheet["travel"] else sheet["start_z"], 0.0)
+            detached = release and release["detach"] and index >= sheet["contact"]
+            if release:
+                weapon[0].hide_render = bool(detached)
             pictures = [stage.shoot(path)]
             start = time.perf_counter()
             for name, free in watch.seen(stage.towards).items():
                 for turn, count in zip(stage.turns, free):
-                    covered[name][turn].append(count)
+                    covered[name][turn].append(0 if detached and name == release["part"] else count)
             spent["seen"] += time.perf_counter() - start
             if index == sheet["contact"]:
                 # Where the arrow leaves, or the far end of the weapon when its blow lands or its spell goes out.
-                if bow and sheet["action"] == "shoot":
+                if release:
+                    point = weapon[0].matrix_world.translation if release["origin"] == "grip" else weapon[0].matrix_world @ weapon[1]
+                    launch[sheet["name"]] = marked(stage, point)
+                elif bow and sheet["action"] == "shoot":
                     launch[sheet["name"]] = marked(stage, bow())
                 elif weapon and sheet["action"] == "swing":
                     tips[sheet["name"]] = marked(stage, weapon[0].matrix_world @ weapon[1])
@@ -537,6 +546,8 @@ def main(folder):
                 marks.show(True)
                 masks.setdefault(sheet["name"], []).append(stage.shoot(path.with_name(path.name + "_mask")))
                 marks.show(False)
+            if release:
+                weapon[0].hide_render = False
             if trail and (strip := trail.strip(sheet, moment)):
                 # Pictures of their own, so the figure keeps its outline and still covers what is behind it.
                 for thing in solid:

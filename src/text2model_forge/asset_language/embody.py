@@ -584,7 +584,42 @@ SHAFT = 0.6  # what runs as far through a thing as this share of its longest pie
 HELD = 0.5  # how much of a fist's reach may be between its middle and what it holds
 
 
-def painted_prop(folder: Path, length: float, grip: float, roll: float, tone=None, deep: float | None = None, fist: float | None = None):
+def fit_handle(vertices, faces, fist):
+    """Measure the shaft on both sides of the palm, then taper a broad grip without moving its ends."""
+    sections = []
+    triangles = vertices[faces]
+    for height in (-fist, 0.0, fist):
+        crossed = triangles[(triangles[:, :, 1].min(axis=1) <= height) & (triangles[:, :, 1].max(axis=1) > height)]
+        if not len(crossed):
+            raise ValueError("fit_grip needs an uninterrupted shaft through the palm. Move grip away from the end")
+        a, b = crossed.reshape(-1, 3), np.roll(crossed, 1, axis=1).reshape(-1, 3)
+        hit = (a[:, 1] <= height) != (b[:, 1] <= height)
+        a, b = a[hit], b[hit]
+        points = a + (b - a) * ((height - a[:, 1]) / (b[:, 1] - a[:, 1]))[:, None]
+        sections.append(points[:, [0, 2]])
+    centre = np.median([(p.min(axis=0) + p.max(axis=0)) / 2 for p in sections], axis=0)
+    radius = max(np.linalg.norm(p - centre, axis=1).max() for p in sections)
+    facts = {"radius_before_m": round(float(radius), 5), "fist_radius_m": round(fist, 5)}
+    if radius <= fist and np.linalg.norm(centre) <= fist / 2:
+        return vertices, {**facts, "changed": False}
+    if radius < 1e-6 or np.linalg.norm(centre) > 2 * fist:
+        raise ValueError("ambiguous grip section. Check the shaft direction and grip height")
+    y = vertices[:, 1]
+    span = np.where(y < 0, -y.min(), y.max())
+    if span.min() <= fist:
+        raise ValueError("leave space on both sides of the grip")
+    blend = 1 - np.clip((abs(y) - fist) / np.minimum(3 * fist, span - fist), 0, 1)
+    blend = (blend * blend * (3 - 2 * blend))[:, None]
+    scale = min(1.0, .72 * fist / radius)
+    result = vertices.copy()
+    xz = vertices[:, [0, 2]]
+    result[:, [0, 2]] = xz + blend * ((xz - centre) * scale - xz)
+    if not np.any(blend >= .99):
+        raise ValueError("handle has too few mesh sections. Subdivide the shaft before fitting")
+    return result, {**facts, "changed": True, "scale": round(float(scale), 5)}
+
+
+def painted_prop(folder: Path, length: float, grip: float, roll: float, tone=None, deep: float | None = None, fist: float | None = None, *, fit=False):
     """A painted prop with its grip at the origin and its length along +Y. `fist` is the reach of the hand that will close there."""
     vertices, faces, coat = _part(folder, tone, deep)
     low, high = vertices.min(axis=0), vertices.max(axis=0)
@@ -597,6 +632,9 @@ def painted_prop(folder: Path, length: float, grip: float, roll: float, tone=Non
         elif any(aside):
             v -= (aside[0], 0.0, aside[1])
             coat = replace(coat, report={**coat.report, "moved_into_hand_m": round(float(np.hypot(*aside)), 3)})
+        if fit:
+            v, fit_report = fit_handle(v, faces, fist)
+            coat = replace(coat, report={**coat.report, "grip_fit": fit_report})
     return v @ combat._r(np.radians(roll), 1).T, coat
 
 
@@ -660,13 +698,17 @@ def clearance(arm, shield, near):
     return float(max(needs)) if needs else None
 
 
-def _prop(joints: Joints, slot, spec, folder, program):
+def _prop(joints: Joints, piece: Piece, folder, program, pitch=None):
     """One painted prop with its grip at the origin, ready to be mounted."""
+    slot, spec = piece.id, piece.sculpt
     if slot == "bow":
         return _bow(folder, program.tone)
     # A hand with fingers looks for the shaft and the edge itself, and what the program wants beyond that comes on top.
     roll = 0.0 if program.hands and slot != "shield" else spec.roll
-    return painted_prop(folder, spec.size, spec.grip, roll, program.tone, depth(spec), None if slot == "shield" else FIST * joints.height)
+    fist = None if slot == "shield" else FIST * joints.height
+    if piece.fit_grip and pitch is not None:
+        fist = min(fist, holding.MAX_GRIP_RADIUS * pitch)
+    return painted_prop(folder, spec.size, spec.grip, roll, program.tone, depth(spec), fist, fit=piece.fit_grip)
 
 
 def _equip(scene, joints: Joints, slot, spec, prop, forearm, program, seat=None, inner=None):
@@ -784,9 +826,10 @@ def preview(program: Program, art: Path):
     # Hands that hold nothing stay as they were drawn, as open claws, paws or the tips of wings.
     fingers = program.hands if carries else None
     coat = _painted(art / "body", vertices, faces, program.tone, own=own)
-    props = {slot: _prop(joints, slot, parts[slot].sculpt, art / slot, program) for slot in PROPS if slot in parts}
     if fingers:
         joints, size = holding.wrists(vertices, joints, fingers.wide)
+    # Measure the grip and orient the fingers on the same geometry that is mounted below.
+    props = {slot: _prop(joints, parts[slot], art / slot, program, size.pitch if fingers else None) for slot in PROPS if slot in parts}
     build = build_for(joints, folk.BUILDS.get(body.shape, folk.PLATE))
     if "bow" in parts:
         build = replace(build, gear=parts["bow"].sculpt.size / (2 * folk.BOW_TIP[0]))
@@ -796,13 +839,22 @@ def preview(program: Program, art: Path):
     bind = _skeleton(scene, joints, build, holding.GRIP if fingers else GRIP)
 
     def solve(points, triangles):
-        if body.drape:
+        if body.drape or body.free_arms:
             # Weights must not run from a hand into the robe it touches.
             owner, free = drape.limbs(points, triangles, joints)
             return _weights(points, triangles[~drape.bridges(points, triangles, owner, free, height)], joints, bind, owner=owner, free=free)
         return _weights(points, triangles, joints, bind)
 
     order, weights, binding = bound(solve, vertices, faces, own)
+    if body.free_arms:
+        owner, free = drape.limbs(vertices, faces, joints)
+        if not np.isfinite(free).all():
+            raise ValueError("could not trace both arms. Choose a drawing with space between each arm and the torso")
+        glued = drape.bridges(vertices, coat.source[coat.faces], owner, free, height)
+        if glued.any():
+            coat, vertices, source = drape.closed(coat, vertices, glued)
+            order, weights = order[source], weights[source]
+        binding["free_arms"] = {"bridges_removed": int(glued.sum()), "height_m": free}
     forearm = _forearm(bind, vertices, order, weights)
     bones, follow, cloth, hands = BONES, None, {}, {}
     if body.drape:
@@ -830,7 +882,7 @@ def preview(program: Program, art: Path):
     return data, {
         "revision": program.revision, "source_sha256": hashlib.sha256(data).hexdigest(), "status": "unreviewed preview",
         "kit": "embody-v1", "parts": dict(scene.bindings), "intervals": intervals, "clip": program.asset if intervals else None,
-        "triangles": len(coat.faces if fingers else faces) + sum(e["triangles"] for e in equipment),
+        "triangles": len(coat.faces if fingers or body.free_arms else faces) + sum(e["triangles"] for e in equipment),
         "joints": {k: v if isinstance(v, float) else list(v) for k, v in joints.__dict__.items()},
         "paint": coat.report, "binding": binding, "equipment": equipment, **({"drape": cloth} if cloth else {}), **({"hands": hands} if hands else {}),
     }
@@ -848,6 +900,8 @@ def _held(scene, program, build, pitch, props, grips, kinds, parts, trunk, repor
     in every pose, before `after` moves the clothes."""
     seats, slots = {}, {"right": "weapon" if "weapon" in props else None, "left": next((slot for slot in ("bow", "offhand", "shield") if slot in props), None)}
     offsets = {side: holding.within(kind, radius, pitch, side) for side in slots for kind, radius in list(kinds[side].items())[-1:]}
+    # Keep the actual palm centres for the clip audit, before the bow is offset to its arrow.
+    report["centres_m"] = {side: offset.tolist() for side, offset in offsets.items()}
     shelf = 0.0
     for side, slot in slots.items():
         if slot not in grips:

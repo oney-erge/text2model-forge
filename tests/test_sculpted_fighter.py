@@ -1117,3 +1117,22 @@ def test_texture_survives_encoding(art):
     view = doc["bufferViews"][doc["images"][0]["bufferView"]]
     with Image.open(io.BytesIO(bytes(blob[view["byteOffset"]:view["byteOffset"] + view["byteLength"]]))) as image:
         assert image.size[0] > 256 and doc["images"][0]["mimeType"] == "image/png"
+
+
+def test_grip_inspects_the_mesh_and_the_other_hand(art):
+    from text2model_forge.asset_language.sprite_audit import grips
+
+    data, report = embody.preview(program(("swing", "weapon", 0.8, "slash")), art)
+    result, = grips(data, report)
+    assert result["slot"] == "weapon" and result["samples"] > 1
+    assert result["max_vertex_distance_m"] < report["joints"]["height"] * embody.FIST
+    assert result["surface_m"] <= result["max_vertex_distance_m"] and abs(result["winding"]) > 0.9
+    assert result["other_hand_min_m"] > 0 and result["origin_drift_m"] < 1e-5
+    doc, blob = _unpack_glb(data)
+    prop = next(node for node in doc["nodes"] if node["name"] == "weapon")
+    prop["translation"][0] += 2
+    from text2model_forge.asset_language.timing import _pack_glb
+
+    displaced, = grips(_pack_glb(doc, blob), report)
+    assert displaced["max_vertex_distance_m"] > 0.5
+    assert displaced["surface_m"] > 0.5 and abs(displaced["winding"]) < 0.1

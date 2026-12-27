@@ -37,7 +37,8 @@ def _pages(cells: list[Image.Image], out: Path, name: str) -> list[str]:
     """Lay the cells out in rows on as many pages as they need. Pages of an earlier look under this name are taken away."""
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob(f"{name}_*.jpg"):
-        old.unlink()
+        if old.stem[len(name) + 1:].isdigit():
+            old.unlink()
     rows: list[list[Image.Image]] = []
     for cell in cells:
         if not rows or sum(c.width + 8 for c in rows[-1]) + cell.width > WIDE:
@@ -64,25 +65,76 @@ def _pages(cells: list[Image.Image], out: Path, name: str) -> list[str]:
     return made
 
 
-def drawings(parts: Sequence[tuple[str, Path]], out: Path) -> list[str]:
+def grip_guide(source: Image.Image, grip: float, diameter: float) -> Image.Image:
+    """Annotate an upright drawing. The bracket is an estimate, never an acceptance test."""
+    image = source.copy()
+    alpha = image.getchannel("A").point(lambda v: 255 if v >= 128 else 0)
+    if not (box := alpha.getbbox()):
+        return image
+    left, top, right, bottom = box
+    y = min(bottom - 1, round(bottom - grip * (bottom - top)))
+    line = alpha.crop((0, y, image.width, y + 1)).getbbox()
+    mid = (line[0] + line[2]) // 2 if line else (left + right) // 2
+    radius = max(1, round(diameter * (bottom - top) / 2))
+    pad = max(0, radius + 14 - min(mid, image.width - mid))
+    if pad:
+        image = Image.new("RGBA", (source.width + pad * 2, source.height))
+        image.paste(source, (pad, 0))
+        mid += pad
+    pen = ImageDraw.Draw(image)
+    for x in range(0, image.width, 6):
+        if x + 3 < mid - radius or x > mid + radius:
+            pen.line((x, y, x + 3, y), fill="#74edff", width=2)
+    for x in (mid - radius, mid + radius):
+        pen.line((x, y - 8, x, y + 8), fill="#ffcd52", width=2)
+    return image
+
+
+def drawing_notes(program, folder: Path) -> dict:
+    """Review the requested grip and requirements alongside the actual drawing."""
+    from .embody import FIST, sized
+
+    def size(part):
+        here = folder / part.id
+        if (here / "base/front.png").is_file() and (here / "front.png").is_file():
+            return sized(part, here).sculpt.size
+        return part.sculpt.size
+
+    body = next((p for p in program.parts if p.id == "body" and p.sculpt), None)
+    result = {}
+    for p in program.parts:
+        guide = None
+        if body and p.sculpt and p.id in ("weapon", "offhand") and p.kind == "rigid_held":
+            guide = (p.sculpt.grip, 2 * FIST * size(body) / size(p))
+        result[p.id] = (guide, [*program.facts, *p.facts])
+    return result
+
+
+def drawings(parts: Sequence[tuple[str, Path]], out: Path, *, checks: dict | None = None) -> list[str]:
     """Pages with these drawings, each given as its title and its folder. A folder without a drawing is left out."""
     cells = []
     for title, folder in parts:
         if not (folder / "drawing.json").is_file() or not (folder / "front.png").is_file():
             continue
         receipt = json.loads((folder / "drawing.json").read_text(encoding="utf-8"))
+        guide, facts = (checks or {}).get(title, (None, []))
         views = []
         for name in receipt.get("views") or ("front",):
             with Image.open(folder / f"{name}.png") as image:
                 view = image.convert("RGBA")
             size = TALL / max(view.height, view.width / 2)  # something long and flat is not shown wider than two of the others
             views.append(view.resize((max(1, round(view.width * size)), max(1, round(view.height * size))), Image.Resampling.LANCZOS))
+        if guide:
+            views = [grip_guide(view, *guide) for view in views]
         whole, x = Image.new("RGBA", (sum(v.width for v in views) + 16 * (len(views) - 1), max(v.height for v in views))), 0
         for view in views:
             whole.paste(view, (x, whole.height - view.height))
             x += view.width + 16
         seed = receipt.get("drawn_seed", receipt["seed"])
         notes = [f"seed {one['seed']} was refused: {one['reason']}" for one in receipt.get("refused", ())]
+        if guide:
+            notes.append(f"Cyan: grip {guide[0]:.0%} from base. Gold: approximate fist width.")
+        notes.extend(f"Check: {fact}" for fact in facts)
         cells.append(_cell(whole, f"{title}, seed {seed}", [*notes, *([f"FAULT: {receipt['fault']}"] if "fault" in receipt else [])], receipt["prompt"]))
     return _pages(cells, out, "drawings")
 

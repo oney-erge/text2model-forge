@@ -227,6 +227,8 @@ class Piece(StrictModel):
     landmarks: dict[Id, Vector] = Field(default_factory=dict, max_length=16)
     base: Base | None = None
     drape: Drape | None = None
+    free_arms: bool = False
+    fit_grip: bool = False
     facts: list[Text] = Field(default_factory=list, max_length=8, description="What a drawing of this part has to show")
 
     @model_serializer(mode="wrap")
@@ -243,6 +245,9 @@ class Piece(StrictModel):
             data.pop("landmarks", None)
         if self.base is None:
             data.pop("base", None)
+        for flag in ("free_arms", "fit_grip"):
+            if not getattr(self, flag):
+                data.pop(flag, None)
         if self.drape is None:
             data.pop("drape", None)
         if not self.facts:
@@ -259,6 +264,10 @@ class Piece(StrictModel):
             raise ValueError("a scan belongs to a static part that is neither sculpted nor drawn")
         if self.landmarks and not self.sculpt:
             raise ValueError("landmarks correct a sculpted part")
+        if self.free_arms and (self.id != "body" or self.kind != "skin" or not self.sculpt or self.drape):
+            raise ValueError("free_arms needs a sculpted body without drape")
+        if self.fit_grip and (self.id not in ("weapon", "offhand") or self.kind != "rigid_held" or not self.sculpt):
+            raise ValueError("fit_grip needs a sculpted weapon or offhand shaft")
         if self.drape and not (self.sculpt and self.kind == "skin"):
             raise ValueError("drape hangs the clothes of a sculpted body")
         if self.facts and not (self.sculpt or self.picture):
@@ -885,6 +894,8 @@ class Program(StrictModel):
     @model_validator(mode="after")
     def validate_program(self) -> Self:
         parts = {p.id: p for p in self.parts}
+        if any(p.free_arms or p.fit_grip for p in self.parts) and (self.stands or self.kit not in (None, "armour")):
+            raise ValueError("anatomical fitting requires a biped armour kit")
         for place in [*self.places, *self.scatters]:
             if place.part not in parts or parts[place.part].kind != "static":
                 raise ValueError(f"only a static part can be placed, not {place.part}")
@@ -1306,9 +1317,15 @@ def recipes(program: Program) -> dict[str, str]:
     for p in program.parts:
         words = [program.manner(p), p.sculpt.model_dump(), p.landmarks, *(group if p.kind == "skin" else [])] if p.sculpt else [program.manner(p), p.picture.model_dump()] if p.picture else []
         words += [p.base.model_dump()] if p.base else []
+        if p.fit_grip:
+            words.append({"fit_grip": True, "height": root.sculpt.size if root.sculpt else None})
         shape = emit("shape/" + p.id, ref, p.shape, p.box.model_dump() if p.box else None, *words)
         emit("paint/" + p.id, shape, p.paint, p.protect, *(tone if words else []))
     skeleton = [program.anatomy.model_dump(mode="json", exclude={"targets", "follow", "clearances"})] if program.anatomy else []
+    if program.hands and root.sculpt and not program.stands:
+        held = {p.id: jobs["shape/" + p.id] for p in program.parts if p.id in ("weapon", "offhand", "bow", "shield")}
+        if held:
+            skeleton.append({"hands": program.hands.model_dump(), "equipment": held})
     rig = emit("rig/" + root.id, jobs["shape/" + root.id], root.kind, *skeleton)
 
     def bind(p):
@@ -1316,7 +1333,10 @@ def recipes(program: Program) -> dict[str, str]:
         if name in jobs:
             return jobs[name]
         parent = bind(pieces[p.parent]) if p.parent else rig
-        return emit(name, parent, p.kind, p.socket, jobs["shape/" + p.id])
+        anatomy = [{"free_arms": True}] if p.free_arms else []
+        if p.drape:
+            anatomy.append({"drape": p.drape.model_dump()})
+        return emit(name, parent, p.kind, p.socket, jobs["shape/" + p.id], *anatomy)
 
     mounts = {p.id: bind(p) for p in program.parts}
     actions = []
