@@ -185,6 +185,7 @@ class Drape(StrictModel):
 
     waist: Annotated[StrictFloat, Field(gt=0.2, lt=0.9, allow_inf_nan=False)] | None = Field(None, description="Where they begin to hang, as a share of the height. Measured if omitted")
     hem: Annotated[StrictFloat, Field(ge=0.02, lt=0.8, allow_inf_nan=False)] | None = Field(None, description="Where they end. Measured if omitted")
+    strips: bool = Field(False, description="Only what hangs between the legs swings, such as a loincloth or a tabard. Both legs keep all of their skin")
 
     @model_validator(mode="after")
     def falls(self) -> Self:
@@ -194,7 +195,7 @@ class Drape(StrictModel):
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
-        return {name: value for name, value in handler(self).items() if value is not None}
+        return {name: value for name, value in handler(self).items() if value not in (None, False)}
 
 
 class Base(StrictModel):

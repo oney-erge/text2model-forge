@@ -301,7 +301,7 @@ def _stands(tokens) -> int | None:
 
 SHARED = {"tone": _tone, "light": _light, "glow": _glow, "temper": _temper, "hands": _hands, "stands": _stands, "trail": _trail, "portrait": _portrait, "size": _size, "path": _path, "model": _model}
 ONCE = {"style", "setting", "dress", "called", "stance", "kit", "look", *SHARED}  # said once in a program
-OWN = ONCE | {"camera"}  # and what a program says itself wins over a line it includes
+OWN = ONCE | {"camera", "drape"}  # and what a program says itself wins over a line it includes
 
 
 def _attack(tokens) -> Attack:
@@ -447,9 +447,11 @@ def parse(text: str) -> Program:
                 setattr(parts[args[0]], op, True)
             elif op == "drape":
                 who, *words = args
+                strips = words[:1] == ["strips"]
+                words = words[strips:]
                 if parts[who].drape or len(words) % 2 or set(words[::2]) - {"waist", "hem"}:
-                    raise ValueError("expected drape PART [waist UP] [hem UP] once, as fractions of the height")
-                parts[who].drape = Drape(**{name: float(value) for name, value in zip(words[::2], words[1::2])})
+                    raise ValueError("expected drape PART [strips] [waist UP] [hem UP] once, as fractions of the height")
+                parts[who].drape = Drape(strips=strips, **{name: float(value) for name, value in zip(words[::2], words[1::2])})
             elif op == "base":
                 who, base = _base(args)
                 if who in bases:
@@ -757,7 +759,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
             if getattr(part, flag):
                 rows.append(line(flag, part.id))
         if part.drape:
-            rows.append(line("drape", part.id, *(w for name, at in part.drape for w in (name, at) if at is not None)))
+            rows.append(line("drape", part.id, *(["strips"] if part.drape.strips else []), *(w for name in ("waist", "hem") if (at := getattr(part.drape, name)) is not None for w in (name, at))))
         if s := part.picture:
             rows.append(line("picture", part.id, s.use, s.size, s.looks, "seed", s.seed, *(w for name in ("turn", "view") if getattr(s, name) is not None for w in (name, getattr(s, name)))))
         if s := part.scan:

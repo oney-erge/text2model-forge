@@ -376,6 +376,33 @@ def test_a_loose_strap_does_not_keep_the_arm_from_the_shield():
     assert np.ptp(inner[:, 0]) > 0.7
 
 
+def test_a_thrown_axe_leaves_an_open_hand_and_the_next_one_comes_from_the_belt(art):
+    data, report = embody.preview(parse(BODY + AXE + HANDS + MOVES + "strike c throw\n"), art / "axe")
+    clip = Pose(data)
+    blow = next(i for i in report["intervals"] if "strike" in i)
+    axe, closed, open_ = (_accessor(clip.doc, clip.blob, clip.tracks[clip.ids[name], "scale"]["output"], "VEC3")[:, 0] for name in ("weapon", "grip_right", "open_right"))
+    gone = (clip.times >= blow["contact_s"] - 1e-4) & (clip.times < blow["release"]["back_s"] - 1e-4)
+    # The hand opens where the axe goes, and has it everywhere else in the clip.
+    assert np.array_equal(axe < 0.5, gone) and np.array_equal(closed > 0.5, ~gone) and np.array_equal(open_ > 0.5, gone)
+    hand = np.stack([clip.world("hand_right", i)[:3, 3] for i in range(len(clip.times))])
+    behind, leaves = (int(np.abs(clip.times - t).argmin()) for t in (blow["start_s"] + 0.22 * (blow["end_s"] - blow["start_s"]), blow["contact_s"]))
+    shoulder = clip.world("arm_right", leaves)[:3, 3]
+    reach = sum(np.linalg.norm(clip.world(b, leaves)[:3, 3] - clip.world(a, leaves)[:3, 3]) for a, b in (("arm_right", "forearm_right"), ("forearm_right", "hand_right")))
+    # From behind the shoulder to the full length of the arm.
+    assert hand[leaves, 2] - hand[behind, 2] > reach and np.linalg.norm(hand[leaves] - shoulder) > 0.9 * reach
+
+
+def test_a_spear_keeps_its_point_ahead_until_it_leaves(art):
+    data, report = embody.preview(parse(BODY + AXE + HANDS + MOVES + "strike c hurl\n"), art / "axe")
+    clip = Pose(data)
+    blow = next(i for i in report["intervals"] if "strike" in i)
+    drawn = blow["start_s"] + 0.26 * (blow["end_s"] - blow["start_s"])
+    held = [i for i, t in enumerate(clip.times) if drawn - 1e-4 <= t < blow["contact_s"] - 1e-4]
+    ahead = [clip.world("weapon", i)[2, 1] / np.linalg.norm(clip.world("weapon", i)[:3, 1]) for i in held]
+    hand, head = (np.stack([clip.world(name, i)[:3, 3] for i in held]) for name in ("hand_right", "head"))
+    assert len(held) > 3 and min(ahead) > 0.8 and (hand[:, 1] > head[:, 1]).all()
+
+
 def test_finger_size_changes_binding_without_redrawing_the_body():
     from text2model_forge.asset_language.program import recipes
 

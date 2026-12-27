@@ -148,6 +148,8 @@ The weapon chooses the attack unless the program names one after its phase, as i
 | `shoot`, `power` | `bow` | A quick shot, or a deeper draw held before it goes |
 | `cleave` | weapon | A diagonal cut from over the right shoulder with the whole body behind it |
 | `skewer`, `impale` | weapon | A long lunge behind the point, or a raised point driven down through the target |
+| `throw`, `hurl` | weapon | Something short from behind the shoulder, or a spear beside the ear with its point ahead all the way. It leaves the hand at the contact |
+| `sling` | weapon | A launcher that stays in the hand and sends its load from the far end |
 | `cast`, `invoke` | weapon | Sends something forward along a staff, or raises both arms to the sky |
 | `roar` | weapon | Throws chest and arms open. Nothing is hit |
 
@@ -262,7 +264,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `must PART "FACT"` | What a drawing of this part has to show, in one plain sentence that can be answered with yes or no. `sculpt --review` asks. |
 | `must all "FACT"` | The same for every drawing of the program. In an included file it holds for the whole set, for example that nothing modern is in it. |
 | `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest`. [A body on four legs](#a-body-on-four-legs) has `hip`, `shoulder`, `neck`, `head` and `tail`. |
-| `drape PART [waist UP] [hem UP]` | The long clothes of a sculpted body, such as a robe, a skirt or the tails of a coat, hang from its waist and swing, instead of bending with the legs. See [Long clothes](#long-clothes). |
+| `drape PART [strips] [waist UP] [hem UP]` | The long clothes of a sculpted body, such as a robe, a skirt or the tails of a coat, hang from its waist and swing, instead of bending with the legs. With `strips` only what hangs between the legs does, such as a loincloth. See [Long clothes](#long-clothes). |
 | `hands with fingers [wide SHARE]` | A sculpted figure gets hands with fingers that close around what it holds, in place of the fists it was drawn with. See [Hands that hold](#hands-that-hold). |
 | `stands on four legs` | The body is carried by four legs under a level trunk, see [A body on four legs](#a-body-on-four-legs). Every other program stands on two. |
 | `picture PART surface METRES "WORDS" [seed N]` | One material seen straight on, for ground or frames, that covers that many metres |
@@ -313,6 +315,8 @@ drape body
 ```
 
 - Waist, hem and the width of the legs are measured. `waist` and `hem` correct them, as fractions of the height.
+- Without another word the outermost surface between waist and hem is cloth. That is right for what goes around the legs. Beside a loincloth or the strip of an apron the outermost surface is the leg itself, and its skin would hang from the waist with an open knee below it. `drape body strips` takes only what hangs between the legs.
+- `without drape` leaves out a line that comes from an included file or from the program after `like`.
 - The cloth keeps the shape it was drawn in, follows the body late, is pushed out by the legs and stops at the ground. It lies on the legs of someone who falls or sits.
 - Hands that touch the robe in the drawing are grown together with it. They are cut free, and the hole is closed.
 - All of this is worked out once and recorded as turns of up to 48 more joints named `drape_COLUMN_LINK`, so a game plays the clip like any other. It takes about 10 seconds for each figure.
@@ -671,7 +675,7 @@ An asset can set `target`, `style`, `free_arms`, `fit_grips` and `strikes`. The 
 
 The same fitting and motion choices work in a program as `free_arms body`, `fit_grip weapon` and `strike cast throw`. Use `free_arms` for a body without a drape. Inspect the shoulder, cuff and torso at full reach even if the binding now succeeds. Fitting requires a shaft through the fist with room on both sides. Check the taper, texture and grip after fitting a weapon or offhand.
 
-Both `throw` and `sling` require a weapon and a contact frame on each associated sheet. A throw hides the weapon from contact onward and launches from the grip. A sling keeps the launcher and launches from its tip. Sprites expose `release` and `launch_m`. The game supplies the projectile. For 3D playback read `release` from the model clip or GLB animation extras. At clip-relative `time_s`, launch from `origin` and hide the part if `detach` is true. Restore its visibility when replaying.
+All of `throw`, `hurl` and `sling` require a weapon and a contact frame on each associated sheet. `throw` and `hurl` hide the weapon from contact onward and launch from the grip. At `back_s` the hand has taken the next one from the belt or the back, so nothing appears in the hand of a figure at rest. A hand with fingers is open in between. A sling keeps the launcher and launches from its tip. Sprites expose `release` and `launch_m`. The game supplies the projectile. For 3D playback read `release` from the model clip or GLB animation extras. At clip-relative `time_s`, launch from `origin` and hide the part until `back_s` if `detach` is true. Restore its visibility when replaying.
 
 #### Illustration references
 

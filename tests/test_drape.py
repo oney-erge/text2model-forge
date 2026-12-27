@@ -72,6 +72,23 @@ def test_the_line_is_read_and_written_and_older_programs_stay_as_they_were():
             parse(ALONE + line + "\n")
 
 
+def test_strips_leave_the_legs_their_skin(art, tmp_path):
+    said = parse(ALONE + "drape body strips\n")
+    assert parse(expanded_source(said)) == said and said.revision != parse(ALONE + "drape body\n").revision
+    # A strip from the belt to below the knees, in front and behind, between two bare legs.
+    strip = [((x, 0.95, z), (x, HEM, 1.4 * z), 0.02) for x in (-0.03, 0.0, 0.03) for z in (0.15, -0.15)]
+    bare = drawn(tmp_path, person(*strip))
+    taken = {}
+    for words in ("drape body", "drape body strips"):
+        clip = Pose(embody.preview(parse(ALONE + words + "\n" + MOVES), bare)[0])
+        place, weights, owner, names = skin_of(clip)
+        cloth = (np.char.startswith(np.array(names), "drape_")[owner] * weights).sum(axis=1) > 0.5
+        taken[words] = np.abs(place[cloth, 0])
+    assert len(taken["drape body strips"]) > 100
+    leg = np.abs(embody.measure(*embody._made(bare / "body" / "mesh.glb")[:2], 1.84)[1].ankle[0])
+    assert taken["drape body strips"].max() < leg < taken["drape body"].max()
+
+
 def test_a_body_that_has_no_waist_is_refused():
     with pytest.raises(ValueError, match="hangs from a waist"):
         embody.checked(parse(ALONE.replace("part body", "stands on four legs\npart body", 1) + "drape body\n"))

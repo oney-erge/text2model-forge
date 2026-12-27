@@ -14,7 +14,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 | Order | Gap | Why first |
 | --- | --- | --- |
-| 1 | [G9](#g9-bodies-have-no-hands-that-open-or-hold) Hands that point, throw or let go | Hands that hold are there, see [G73](#g73-a-weapon-was-set-into-a-lump-and-nothing-said-which-way-round) |
+| 1 | [G9](#g9-bodies-have-no-hands-that-open-or-hold) Hands that point | Hands that hold are there, see [G73](#g73-a-weapon-was-set-into-a-lump-and-nothing-said-which-way-round). A thrown weapon leaves an open hand |
 | 2 | [G68](#g68-a-weapon-came-with-a-head-at-both-ends) Weapons with two heads | A fault of drawings that no measurement notices |
 | 3 | [G72](#g72-a-hand-that-touches-the-clothes-coarsens-the-whole-figure) Hands grown together with clothes | Solved for long clothes with a `drape` line, not for a short coat |
 
@@ -123,7 +123,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Seen:** the drawing asks for closed fists, because open hands came out with fused or missing fingers. The weapon's grip passes through the fist instead of being wrapped by it. No sculpted body can point, throw or let go.
 - **Suggested first:** replace the generated hand with the editable hand of the character route (`anatomical_hand.py`, `grasp.py`), scaled to the measured wrist and painted from the drawing. That hand was tried: closed around a shaft its palm is as thin as paper and its thumb stands away, it takes shafts of a few sizes only and it has no posture for a string.
 - **Done:** `hands with fingers` builds hands that hold, see [G73](#g73-a-weapon-was-set-into-a-lump-and-nothing-said-which-way-round).
-- **Still open:** pointing, throwing and letting go. A hand has the shapes `grip`, `hook` and `rest` and changes from one to the other within one picture.
+- **Done for what is thrown:** the hand has a shape `open`, which it has from the contact of a `throw` or a `hurl` until it holds the next one.
+- **Still open:** pointing, and letting go of anything else. A hand has the shapes `grip`, `hook`, `rest` and `open` and changes from one to the other within one picture.
 
 ### G10. Joint finding was trained on ordinary people
 
@@ -563,6 +564,25 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Checked:** a knight with sword and shield, an archer, a pikeman, a small foe with a shield and a stout one with an axe in both hands, each rendered before and after from two sides at rest, walking and striking, whole, with the hands at 420 pixels, and as large as in a game from eight sides. Fingers and thumb go around every shaft in all of them. In the thrust of the pikeman 89 of 100 points of the rear fist were inside the breastplate at the worst moment, and now 4 are. In his heavy blow it is still 44 for a moment, where the hand passes the armpit. A sample of 77 programs without the line, with every kind of body and weapon and ten beasts on four legs, gave the same models as before, byte for byte. Tests: `test_holding.py`.
 - **What it costs:** between 5 and 10 seconds more for each figure when it is compiled, measured on one thread. 16 became 23 for a knight, 16 became 25 for an archer, 22 became 27 for a pikeman and 25 became 34 for a small foe with a shield.
 - **Still open:** a weapon points away from where a motion asked at the moments in which it asked for a wrist that nobody has: by 36 degrees at most in the usual figure, and by up to 64 in single moments of some blows, mostly with daggers. Some of the poses in `combat.py` were made for a fist that a weapon can turn in, and that is where they have to change. Fingers have no nails and no rings, and what was drawn on a gauntlet, such as a gilded rim or a glowing sign, is lost with it. An axe that is seen broad from the front at rest is a line from the side. Where a wrist is bent as far as it goes, the heel of the hand stands out beside a wide bracer, and seen from the edge of the hand the arm looks like a bent tube. The motion asks for that bend: with less of it the weapon would miss its aim by more. The poses in `combat.py` have to bring the elbow round. One also sees between the cuff and the hand when very close. A hand is a person's hand: claws and bare bones are not built. Between holding and hanging open there is no picture in which the hand opens.
+
+### G74. What a launcher throws stays in it
+
+**Status: Open.**
+
+- **Seen:** a figure with a cup on a stick that holds a round pot slings it with `strike ... sling`. The stick is right in the hand and the pot is still in the cup when the shot has left.
+- **Cause:** launcher and load are one drawing and one model, so they are one part, and a release can only hide a whole part (`detach`). An arrow has no such trouble because the bow and the arrow are two parts.
+- **Why it matters little so far:** seen from the front, at the size of a figure in a game, the pot covers a few pixels and the shot starts at the same place.
+- **Suggested:** let a program name the load as its own part on the launcher, such as `part load rigid_held weapon tip`, drawn or built on its own. `release` then names that part, which leaves at the contact and is back at `back_s`, by the rule a thrown weapon already follows.
+
+### G75. The cloth took the skin of bare legs along
+
+**Status: Closed for what a program says, open for finding it out.**
+
+- **Seen:** on a creature with bare legs and a loincloth the lower leg stood alone below the cloth when it crouched, and one looked into an open knee. Eight of 92 finished figures had such pieces. The list of faults named all of them ("touches the rest of it nowhere"), and the figures were still taken for good because standing and walking they are.
+- **Cause:** `drape` takes the outermost surface between waist and hem for cloth. That is the robe where there is one, and the leg where there is none.
+- **Done:** `drape body strips` for what hangs between the legs only, and `without drape` for a body that wears nothing of the kind and gets the line from another program. Code: `cloth` in `drape.py`. Test: `test_strips_leave_the_legs_their_skin`.
+- **Tried:** telling the two apart from the surface alone, by how closed the ring around each leg is and how wide. A coat that lies on the thigh gives the same numbers as a bare thigh, so the program has to say it.
+- **Still open:** an arm as thin as a bone in front of a cape can come off at the elbow when it is cut free from the cape. The list of faults names it, `without drape` avoids it.
 
 ## Running it
 
