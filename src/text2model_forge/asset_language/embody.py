@@ -469,6 +469,8 @@ def _weights(vertices, faces, joints: Joints, bind, resolution=128, owner=None, 
             name += "_right" if side == "r" else "_left"
         folded[:, BONES.index(name)] += dense[:, column]
     if owner is not None:
+        from scipy.spatial import cKDTree
+
         limb = np.array([name.startswith(("arm_", "forearm_", "hand_")) for name in BONES])
         for mark, (side, _) in enumerate(SIDES, 1):
             u = np.clip((free[mark - 1] - vertices[:, 1]) / (0.06 * joints.height), 0, 1)
@@ -477,7 +479,11 @@ def _weights(vertices, faces, joints: Joints, bind, resolution=128, owner=None, 
             for points, strange in ((owner == mark, ~own), (owner == 0, own)):
                 cleaned = folded * np.where(strange[None] & points[:, None], 1 - fade[:, None], 1.0)
                 rest = cleaned.sum(axis=1)
-                folded = np.where((rest > 1e-3)[:, None], cleaned / np.maximum(rest, 1e-9)[:, None], folded)
+                kept = rest > 1e-3
+                folded = np.where(kept[:, None], cleaned / np.maximum(rest, 1e-9)[:, None], folded)
+                # The part of a cloak right behind an arm knows only the arm. It moves with the cloak beside it.
+                if (alone := points & ~kept).any() and (known := points & kept).any():
+                    folded[alone] = folded[known][cKDTree(vertices[known]).query(vertices[alone])[1]]
     order, values = dense_to_sparse(folded, 4)
     return order, values, {"method": method, **report}
 

@@ -91,7 +91,7 @@ def limbs(vertices, faces, joints):
     top, end = np.array(joints.shoulder), np.array(joints.wrist)
     way = (end - top) / (end[1] - top[1])
     xs, ys, zs = (origin[k] + (np.arange(solid.shape[k]) + 0.5) * size for k in range(3))
-    owner, free = np.zeros(solid.shape, np.uint8), []
+    owner, clear, free = np.zeros(solid.shape, np.uint8), np.zeros(solid.shape, bool), []
     for mark, (_, s) in enumerate(SIDES, 1):
         alone = {}
         for j in np.flatnonzero((ys < top[1]) & (ys > end[1] - 0.12 * height)):
@@ -110,7 +110,7 @@ def limbs(vertices, faces, joints):
         usual = np.median([at[2] for at, _ in alone.values()]) if alone else 0
         alone = {j: found for j, found in alone.items() if found[0][2] > 0.5 * usual}
         for j, (_, piece) in alone.items():
-            owner[:, j][piece] = mark
+            owner[:, j][piece], clear[:, j][piece] = mark, True
         alone = {j: at for j, (at, _) in alone.items()}
         if not alone:
             free.append(-np.inf)
@@ -127,7 +127,16 @@ def limbs(vertices, faces, joints):
             near = np.where(out > 0, (np.hypot(out, deep) < reach) & (j not in alone), deep < 1.5 * reach)
             owner[:, j][near & solid[:, j]] = mark
     cells = np.clip(np.floor((vertices - origin) / size).astype(int), 0, np.array(solid.shape) - 1)
-    owner = owner[tuple(cells.T)]
+    owner, clear = owner[tuple(cells.T)], clear[tuple(cells.T)]
+    # A small spot of the body that nothing joins to the arm but the room between them is not the arm: the edge of a cloak behind it.
+    of = owner[faces]
+    whole = of.min(axis=1) == of.max(axis=1)
+    piece, bounds = _pieces(faces[whole], len(vertices)), np.unique(faces[~whole])
+    many = np.bincount(piece)
+    arm, on = clear & (owner > 0), np.isin(piece, piece[bounds])
+    for mark in np.unique(owner[owner > 0]):
+        arm |= (owner == mark) & (many[piece] > many[piece[owner == mark]].max() / 4)
+    owner[on & ~np.isin(piece, piece[arm])] = 0
     # What the cut would leave without any hold but the arm is a part of the arm: a thumb, or the tip of a wing.
     glued = bridges(vertices, faces, owner, free, height)
     piece, kept = _pieces(faces[~glued], len(vertices)), faces[~glued]

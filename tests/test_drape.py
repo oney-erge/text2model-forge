@@ -9,6 +9,7 @@ import pytest
 from test_sculpted_fighter import BACK, FRONT, WORDS, Pose, person, silhouette
 
 from text2model_forge.asset_language import drape, embody
+from text2model_forge.asset_language.rig_import import BASIS
 from text2model_forge.asset_language.syntax import expanded_source, parse
 from text2model_forge.asset_language.timing import _accessor
 
@@ -157,6 +158,34 @@ def test_a_thumb_that_stands_off_the_hand_stays_on_the_arm(tmp_path, monkeypatch
     # With the arms cut off the robe there are the body and the two arms, and nothing between them.
     kept = faces[~drape.bridges(vertices, faces, owner, free, joints.height)]
     assert len(np.unique(drape._pieces(kept, len(vertices))[kept[:, 0]])) == 3
+
+
+def test_a_cloak_right_behind_an_arm_keeps_its_front(tmp_path, monkeypatch):
+    seen, limbs = [], drape.limbs
+    monkeypatch.setattr(drape, "limbs", lambda *of: seen.append((of, limbs(*of))) or seen[0][1])
+    cloak = [((0.75 * x, 1.42, -0.09), (x, 0.4, -0.15), 0.025) for x in np.linspace(0, 0.72, 23)]
+    embody.preview(parse(ALONE + 'drape body\nphase a idle body 1.0 1 "a"\n'), drawn(tmp_path, person(*cloak)))
+    (vertices, faces, _), (owner, _) = seen[0]
+    x, y, z = vertices.T
+    between = (y > 0.92) & (y < 1.2) & (np.abs(x) > 0.3)
+    arm = owner > 0
+    assert arm[between & (np.abs(z) < 0.03)].mean() > 0.9 and not arm[between & (z < -0.065)].any()
+
+
+def test_the_cloth_right_behind_an_arm_does_not_follow_it(art, monkeypatch):
+    solve = embody.solve_weights
+
+    def leaning(points, faces, rig, **how):
+        dense, report = solve(points, faces, rig, **how)
+        _, height, back = (points @ BASIS).T
+        dense[(height > 0.75) & (height < 0.95) & (back < -0.12)] = [float(joint.joint_id == "lower_arm_l") for joint in rig.joints]
+        return dense, report
+
+    monkeypatch.setattr(embody, "solve_weights", leaning)
+    place, weights, owner, names = skin_of(Pose(embody.preview(parse(ALONE + 'drape body\nphase a idle body 1.0 1 "a"\n'), art)[0]))
+    behind = (place[:, 1] > 0.76) & (place[:, 1] < 0.94) & (place[:, 2] < -0.13)
+    arm = np.array([name.startswith(("arm_", "forearm_", "hand_")) for name in names])
+    assert behind.sum() > 100 and (weights * arm[owner]).sum(axis=1)[behind].max() < 0.01
 
 
 def test_the_robe_moves_as_cloth_and_stays_outside_of_the_legs(hung):

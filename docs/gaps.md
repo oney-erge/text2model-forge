@@ -586,6 +586,12 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** `drape body strips` for what hangs between the legs only, and `without drape` for a body that wears nothing of the kind and gets the line from another program. Code: `cloth` in `drape.py`. Test: `test_strips_leave_the_legs_their_skin`.
 - **Tried:** telling the two apart from the surface alone, by how closed the ring around each leg is and how wide. A coat that lies on the thigh gives the same numbers as a bare thigh, so the program has to say it.
 - **Still open:** an arm as thin as a bone in front of a cape can come off at the elbow when it is cut free from the cape. The list of faults names it, `without drape` avoids it.
+- **Still open:** where a thick upper arm lies against the body, the cut follows the line from the last height at which the arm is alone to the
+  shoulder. An elbow that bends far behind this line loses its back to the body, and a fan of pulled triangles stands there in a blow. Of 131
+  sculpted figures with long clothes this cost one with a wide coat 14 of 100 points beside the line, and one with a cloak of bark that lies on
+  the arms its outline. `without drape` avoids it.
+- **Still open:** wings beside the shoulders. The joint of the shoulder was found in the wing of one figure, and the cut took both arms off.
+  The list of faults names it, `without drape` avoids it.
 
 ### G76. A flail is one stiff piece
 

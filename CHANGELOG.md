@@ -20,6 +20,10 @@ period, minor versions may change experimental worker and UI contracts.
 - **The front of a skirt hung behind the legs of someone who stands with bent knees.** The cloth began on a body that had bent its knees
   already, so its front started inside the thighs and was pushed out at the wrong side. It begins as it was drawn now, and the body takes
   its first pose in it.
+- **A cloak was pulled along by the arm in front of it.** Where the volume solver gave a point of the cloak to the forearm alone, taking the
+  arm away left nothing, and the old weights stayed. Such a point moves with the cloak beside it now. On one figure of 131 that was 23 of 100
+  points, and the area of torn triangles in its blow fell from 1.58 to 0.23 of its height squared. A spot on the edge of a cloak that only
+  lay near an arm is no longer cut out of it as a piece of the arm.
 - **The tip of a drawn fist floated beside the new hand.** The drawn fist is looked for down to nine finger's breadths below the wrist,
   and a long narrow one reaches further. What hung on the body by the fist alone goes with it now.
 - **A knee guard hung on the hem of a coat, and scraps of the hem floated beside a leg.** `drape` tells cloth from leg by how far a point
