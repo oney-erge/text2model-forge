@@ -2,10 +2,11 @@
 
 A generated body comes with fists that are one lump each. A weapon can only be set into such a lump, and nothing says which way
 round it lies there. The line `hands with fingers` takes the lumps off at the wrist and puts hands in their place that are built
-here: a palm, four fingers and a thumb, as wide as the drawn fist and in its colours. The fingers go around a shaft as thick as
-the one of this weapon. The weapon tells where its shaft is, how thick it is there and to which side it strikes, and lies in the
+here: a palm, four fingers and a thumb, as wide as the drawn fist, with the paint that was drawn on it, and in plates where it was
+drawn in steel. The fingers go around a shaft as thick as the one of this weapon. The weapon tells where its shaft is, how thick it is there and to which side it strikes, and lies in the
 fist by these three. The arms are then solved again for the whole clip, so that a wrist bends as far as a wrist does. What an
-attack asks for beyond that the weapon gives, and it never turns inside the fist. Lengths in metres, +Y up, +Z front.
+attack asks for beyond that the weapon gives. It turns about its shaft while a blow is wound up, so that its edge lies in the plane
+of the swing, and never while it swings. Lengths in metres, +Y up, +Z front.
 
 A hand has axes of its own, for the right one: +Y along the shaft towards the thumb, +Z away from the wrist, +X out of the palm.
 The left one is its mirror image. Its measure is a finger's breadth, `pitch`.
@@ -35,6 +36,10 @@ THICK = np.array([0.52, 0.535, 0.52, 0.47])
 TAPER = np.array([1.0, 0.97, 0.9, 0.8])  # at the knuckle, the two joints and the tip
 FLEX = np.radians([95, 112, 80])  # how far each joint bends
 THUMB = np.array([0.7, 0.63, 0.58, 0.5])
+SPOT, AROUND = 0.1, 140  # the paint of a hand laid flat: a finger's breadth has ten rows, and once around the arm are so many columns
+TINT, SHINE = 0.03, 3.2  # steel shines white and far brighter than its middle tone, see `_steel`
+DIM = 0.55  # of the light on a fist: what is darker was drawn in the shade and says nothing about its colour
+ABOVE, BELOW = 1.0, 9.0  # finger's breadths of it above the wrist and beyond
 # Joint turns of the fingers in hands that are not closed around a shaft, from the index finger to the little one.
 BENT = {
     "hook": np.radians([(12, 92, 48), (12, 92, 48), (14, 92, 48), (60, 95, 50)]),
@@ -82,9 +87,10 @@ class Shape:
     fingers: list  # five chains of joints; the last one is the thumb
     middle: np.ndarray
     radius: float
+    plated: bool = False  # a gauntlet: plates over its back, its fingers and its wrist
 
 
-def shape(kind: str, radius: float = 0.0) -> Shape:
+def shape(kind: str, radius: float = 0.0, plated: bool = False) -> Shape:
     """A hand closed around a shaft (`grip`), with a bowstring in its bent fingers (`hook`), or empty (`rest`)."""
     knuckles = KNUCKLE.copy()
     middle = np.array([PALM + radius, 0.0, 3.0 + 0.12 * min(radius, 1.5)])
@@ -95,7 +101,7 @@ def shape(kind: str, radius: float = 0.0) -> Shape:
     if kind == "hook":
         # The string lies in the bend of the middle finger.
         middle = np.array([chains[1][1][0] + 0.75, 0.0, chains[1][1][2] - THICK[1] - 0.1])
-    return Shape([*chains, _thumb(kind, chains, middle, radius)], middle, radius)
+    return Shape([*chains, _thumb(kind, chains, middle, radius)], middle, radius, plated)
 
 
 def _thumb(kind, chains, middle, radius):
@@ -141,6 +147,14 @@ def _joined(a, b, soft):
     return b + h * (a - b) - soft * h * (1 - h)
 
 
+def _within(*bodies):
+    """What lies in all of these bodies, with an edge as round as the grid can hold."""
+    out = bodies[0]
+    for body in bodies[1:]:
+        out = -_joined(-out, -body, 0.16)
+    return out
+
+
 def _distance(points, hand: Shape, sleeve):
     """How far points are from the surface of a hand, and which finger is nearest (-1 for the palm)."""
     # The bones of the palm run from the wrist to the knuckles, thicker at the ball of the little finger.
@@ -166,6 +180,14 @@ def _distance(points, hand: Shape, sleeve):
     ring = np.maximum(np.linalg.norm(across / wide, axis=1), 1e-6)
     stub = np.maximum(np.linalg.norm(across, axis=1) * (1 - 1 / ring), np.abs(t - 0.35) - 1.25)
     palm = _joined(palm, stub, 0.7)
+    if hand.plated:
+        # Three plates over the back, each under the one before it, and a cuff that stands out over the wrist.
+        bare, cut = palm, points[:, 2] + 0.1 * points[:, 1] ** 2
+        for start, stop, out in ((2.45, 3.75, 0.13), (1.4, 2.65, 0.24), (0.3, 1.6, 0.35)):
+            palm = np.minimum(palm, _within(bare - out, start - cut, cut - stop, points[:, 0] + 0.05))
+        flare = np.array([0.62, 1.05]) + 0.4 + 0.3 * np.clip(0.75 - t, 0, 2)[:, None]
+        ring = np.maximum(np.linalg.norm(across / flare, axis=1), 1e-6)
+        palm = np.minimum(palm, _within(np.linalg.norm(across, axis=1) * (1 - 1 / ring), np.abs(t - 0.02) - 0.73))
     near, part = palm.copy(), np.full(len(points), -1)
     for k, chain in enumerate(hand.fingers):
         thick = THUMB if k == 4 else THICK[k] * TAPER
@@ -176,6 +198,8 @@ def _distance(points, hand: Shape, sleeve):
         for i in (1, 2):
             # The joints stand out a little.
             finger = _joined(finger, np.linalg.norm(points - chain[i], axis=1) - 1.03 * thick[i], 0.1)
+        if hand.plated:
+            finger = np.minimum(finger, _scales(points, chain, thick, hand.middle))
         # Each finger grows out of the palm and lies beside the next one with a crease between them.
         root = _joined(palm, finger, 0.75 if k == 4 else 0.4)
         blend = np.clip(1 - np.linalg.norm(points - chain[0], axis=1) / (3.2 if k == 4 else 1.35), 0, 1)
@@ -186,14 +210,40 @@ def _distance(points, hand: Shape, sleeve):
     return near, part
 
 
+def _scales(points, chain, thick, middle):
+    """The plates of one finger: one on the outside of every bone, and a cap on every joint between them."""
+    near = np.full(len(points), np.inf)
+    for i in range(3):
+        a, b = chain[i], chain[i + 1]
+        way = (b - a) / np.linalg.norm(b - a)
+        out = 0.5 * (a + b) - middle * (1, 0, 1) - (0, 0.5 * (a + b)[1], 0)
+        out = _unit(out - (out @ way) * way)
+        along, up = (points - a) @ way, (points - a) @ out
+        plate = _within(_cone(points, a, b, thick[i] + 0.13, thick[i + 1] + 0.13), 0.12 * thick[i] - up, 0.24 - along, along - np.linalg.norm(b - a) + 0.12)
+        cap = _within(np.linalg.norm(points - a, axis=1) - thick[i] - 0.2, 0.25 * thick[i] - up, np.abs(along) - 0.42)
+        near = np.minimum(near, np.minimum(plate, cap))
+    return near
+
+
+def _field(low, count, hand, sleeve, step=4):
+    """Distances on a grid. Far from the surface only every fourth place is worked out, for all of those around it."""
+    points = lambda n: np.stack(np.meshgrid(*n, indexing="ij"), axis=-1)  # noqa: E731
+    rough = points([np.arange((n - 1) // step + 2) * step for n in count])
+    far = _distance(low + CELL * rough.reshape(-1, 3), hand, sleeve)[0].reshape(rough.shape[:3])
+    index = points([np.arange(n) for n in count])
+    value = far[tuple(np.moveaxis((index + step // 2) // step, -1, 0))]
+    near = np.abs(value) < 1.7 * CELL * step
+    value[near] = _distance(low + CELL * index[near], hand, sleeve)[0]
+    return value
+
+
 def _mesh(hand: Shape, sleeve):
     """The surface of a hand: one point for every cell it runs through, drawn onto it."""
-    joints, (a, b) = np.concatenate(hand.fingers), sleeve
+    joints, (a, b) = np.concatenate(hand.fingers), np.array(sleeve) + (0.6 if hand.plated else 0)
     low = np.minimum(joints.min(axis=0) - 1, (-a - 0.3, WRIST[1] - b - 0.6, -1.6))
     high = np.maximum(joints.max(axis=0) + 1, (a + 0.3, WRIST[1] + b + 0.6, 2.0))
     count = np.ceil((high - low) / CELL).astype(int) + 1
-    grid = np.stack(np.meshgrid(*[np.arange(n) for n in count], indexing="ij"), axis=-1)
-    value = _distance(low + CELL * grid.reshape(-1, 3), hand, sleeve)[0].reshape(count)
+    value = _field(low, count, hand, sleeve)
     inside = value < 0
     corner = np.stack(np.meshgrid((0, 1), (0, 1), (0, 1), indexing="ij"), axis=-1).reshape(-1, 3)
     cells = tuple(count - 1)
@@ -400,19 +450,139 @@ def _mirror(points, side):
     return points * ((1, 1, 1) if side == "right" else (-1, 1, 1))
 
 
-def _tinted(points, spots, colour, pitch):
-    """The colours of the drawn fist on another shape: what lies near, without the lines drawn there, which were other fingers."""
-    from scipy.spatial import cKDTree
+def _straight(points, hand, part):
+    """Where the points of a closed hand lie when it is open, so that paint runs from its back along the fingers."""
+    flat = points.copy()
+    for k, chain in enumerate(hand.fingers):
+        mine = np.flatnonzero(part == k)
+        bones = np.diff(chain, axis=0)
+        lengths = np.linalg.norm(bones, axis=1)
+        ways = bones / lengths[:, None]
+        offs, shares = [], []
+        for a, d, length in zip(chain, ways, lengths):
+            shares.append(np.clip((points[mine] - a) @ d, 0, length))
+            offs.append(points[mine] - a - shares[-1][:, None] * d)
+        best = np.argmin([np.linalg.norm(off, axis=1) for off in offs], axis=0)
+        # A finger points away from the wrist when it is open, and a thumb where its first bone does.
+        first = ways[0] if k == 4 else np.array([0.0, 0.0, 1.0])
+        back, start, last = np.eye(3), chain[0], first
+        for i, way in enumerate(ways):
+            # Undo the bend of this joint.
+            axis = np.cross(way, last)
+            size = np.linalg.norm(axis)
+            if size > 1e-6:
+                back = back @ _about(axis / size, np.arctan2(size, way @ last), np.eye(3)).T
+            here, last = best == i, way
+            flat[mine[here]] = start + shares[i][here, None] * first + offs[i][here] @ back.T
+            start = start + lengths[i] * first
+    return flat
 
-    tree = cKDTree(spots)
-    far, near = tree.query(points, k=min(160, len(spots)))
-    weight = np.exp(-((far - far[:, :1]) / (0.55 * pitch)) ** 2)
-    # The middle of the light tones: a line between two drawn fingers is dark and no colour of the glove.
-    light = colour.mean(axis=1)
-    keep = weight * (0.35 + light[near] / max(light.mean(), 1.0))
-    base = np.einsum("ij,ijk->ik", keep / keep.sum(axis=1, keepdims=True), colour[near])
-    grain = light[near[:, 0]] / np.maximum(base.mean(axis=1), 1.0)
-    return base * (1 + 0.5 * (np.clip(grain, 0.7, 1.4) - 1))[:, None]
+
+def _unrolled(points, wrist, down, turn, pitch):
+    """Rows along an arm and columns around it, for paint as if the skin were cut open and laid flat."""
+    off = points - wrist
+    side = _unit(turn[:, 0] - (turn[:, 0] @ down) * down)
+    around = np.arctan2(off @ np.cross(down, side), off @ side) / (2 * np.pi) + 0.5
+    return np.column_stack([(off @ down / pitch + ABOVE) / SPOT, around * AROUND])
+
+
+def _surface(corners, faces, spacing):
+    """Rows of values spread over triangles, whose first three are a place in space."""
+    a, b, c = (corners[faces[:, i]] for i in range(3))
+    steps = np.clip(np.ceil(np.max([np.linalg.norm((p - q)[:, :3], axis=1) for p, q in ((a, b), (b, c), (c, a))], axis=0) / spacing).astype(int), 1, 64)
+    rows = []
+    for n in np.unique(steps):
+        mine = steps == n
+        i, j = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
+        i, j = i[i + j < n], j[i + j < n]
+        u, v = ((i + 1 / 3) / n)[None, :, None], ((j + 1 / 3) / n)[None, :, None]
+        rows.append((a[mine][:, None] * (1 - u - v) + b[mine][:, None] * u + c[mine][:, None] * v).reshape(-1, corners.shape[1]))
+    return np.concatenate(rows)
+
+
+def _skin(points, colour, drawn, place):
+    """The paint of a drawn fist laid flat, from the wrist on. Only what a drawing shows in the light counts, and only what has the colour
+    that most of the fist has, so that neither a sleeve over the wrist nor clothes beside it get onto the hand. The rest is filled with
+    the paint beside it, as in a mirror. Nothing is averaged: the hand keeps the spots, the contrast and the shine it was drawn with.
+
+    Also returns every colour that was drawn on the fist, without what a sleeve or a bracer leaves of its rim there."""
+    from scipy.ndimage import distance_transform_edt, label, uniform_filter
+
+    rows = int(round((ABOVE + BELOW) / SPOT))
+    at = _unrolled(points, *place)
+    end = np.quantile(at[:, 0], 0.98)
+    at = np.floor(at).astype(int)
+    there = (at[:, 0] >= 0) & (at[:, 0] < rows)
+    there &= drawn if (there & drawn).any() else True
+    fist = colour[there & (at[:, 0] > ABOVE / SPOT + 0.2 * (end - ABOVE / SPOT))]
+    total, count = np.zeros((rows, AROUND, 3)), np.zeros((rows, AROUND))
+    spot = at[there, 0], at[there, 1] % AROUND
+    np.add.at(total, spot, colour[there])
+    np.add.at(count, spot, 1)
+    known = count > 0
+    picture = total / np.maximum(count, 1)[..., None]
+    light = picture.mean(axis=2)
+    hue = picture / np.maximum(picture.sum(axis=2, keepdims=True), 1)
+    row = np.arange(rows)[:, None]
+    # Half way to the knuckles it is a hand for certain. Its very end is seen by no drawing but edge-on.
+    known &= row < end - 0.3 / SPOT
+    sure = known & (row > 0.5 * (end + ABOVE / SPOT))
+    if sure.any():
+        lit = np.quantile(light[sure], 0.8)
+        sure &= light > DIM * lit
+        most = np.median(hue[sure], axis=0)
+        # Steel over a green hand is grey, and grey is nearer to a dull colour than to a strong one.
+        strong = np.linalg.norm(most - 1 / 3)
+        fits = known & (light > DIM * lit) & (np.linalg.norm(hue - most, axis=2) < (min(0.13, 0.65 * strong) if strong > 0.06 else 0.13))
+        near = distance_transform_edt(~np.tile(fits, 3), return_distances=False, return_indices=True)[:, :, AROUND:2 * AROUND]
+        whole = uniform_filter(fits.astype(float), 7, mode=("nearest", "wrap")) > 0.5
+        # A few odd spots in the middle of it take the colour next to them.
+        picture = np.where((whole & ~fits)[..., None], picture[near[0], near[1] % AROUND], picture)
+        # A small island would be mirrored over everything around it.
+        piece, _ = label(whole)
+        size = np.bincount(piece.ravel())
+        size[0] = 0
+        whole &= size[piece] > 0.12 * size.sum()
+        known = whole if whole.any() else fits if fits.any() else known
+    wide = np.tile(known, 3)
+    near = distance_transform_edt(~wide, return_distances=False, return_indices=True)
+    here = np.stack(np.meshgrid(np.arange(rows), np.arange(AROUND) + AROUND, indexing="ij"))
+    for _ in range(5):
+        over = 2 * near[:, here[0], here[1]] - here
+        over = np.stack([np.clip(over[0], 0, rows - 1), over[1] % AROUND + AROUND])
+        here = np.where(wide[here[0], here[1]], here, over)
+    here = near[:, here[0], here[1]]
+    return picture[here[0], here[1] % AROUND], fist
+
+
+def _steel(fist):
+    """The two marks of steel in the colours of a drawn fist: how much colour its highlights have, and how much brighter they are than its
+    middle tone. Skin and leather shine in a colour of their own, steel in that of the light, and hard."""
+    if not len(fist):
+        return 1.0, 1.0
+    light = fist.mean(axis=1)
+    high = fist[light >= np.quantile(light, 0.95)]
+    tint = np.linalg.norm(high / np.maximum(high.sum(axis=1, keepdims=True), 1) - 1 / 3, axis=1)
+    return float(np.median(tint)), float(np.quantile(light, 0.97) / max(np.median(light), 1.0))
+
+
+def _painted(points, skin, place):
+    """The colours that points have on skin laid flat."""
+    at = _unrolled(points, *place)
+    ring = np.concatenate([skin[:, -1:], skin, skin[:, :1]], axis=1)
+    return _sample(ring, at[:, 1] + 0.5, at[:, 0] - 0.5)
+
+
+def _polished(colour, facing, drawn):
+    """Steel in the colours of a drawn fist. What is polished mirrors by the way it faces: the drawing's tones, from its darkest to its
+    highlights, are laid over the plates in that order, and `colour`, the paint of the place, breaks them up as dirt and scratches do."""
+    drawn = drawn[np.argsort(drawn.mean(axis=1))]
+    tones = np.stack([part.mean(axis=0) for part in np.array_split(drawn, 48)])
+    rank = lambda v: np.argsort(np.argsort(v)) / max(len(v) - 1, 1)  # noqa: E731
+    # A fist that holds something is raised: light falls on the side of the thumb, the knuckles and the back of it.
+    lit = _unit(facing) @ (-0.35, 0.55, 0.5)
+    at = rank(0.8 * rank(lit) + 0.2 * rank(colour.mean(axis=1))) * (len(tones) - 1)
+    return np.stack([np.interp(at, np.arange(len(tones)), tones[:, k]) for k in range(3)], axis=1)
 
 
 def _shade(points, facing, hand, sleeve):
@@ -421,6 +591,40 @@ def _shade(points, facing, hand, sleeve):
     wide = np.clip(_distance(points + 1.1 * facing, hand, sleeve)[0] / 1.1, 0, 1)
     thin = 1 - np.clip(-_distance(points - 0.35 * facing, hand, sleeve)[0] / 0.35, 0, 1)
     return (0.2 + 0.55 * open_ ** 1.5 + 0.35 * wide) * (1 + 0.45 * thin)
+
+
+def _limb(vertices, faces, near, along, off, turn):
+    """Which points of the surface `near` a wrist belong to the arm and its fist, and not to a wide sleeve that hangs around them.
+
+    A cut through the wrist shows the arm as the ring that goes all the way round, and a sleeve as an arc further out. Further down the
+    two may have grown together, so a point belongs to the one of them that it is nearer to along the surface."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components, dijkstra
+
+    def edges(triangles, value):
+        ends = np.concatenate([triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]])
+        _, first = np.unique(ends.min(axis=1) * len(near) + ends.max(axis=1), return_index=True)
+        size = np.linalg.norm(value[ends[first, 0]] - value[ends[first, 1]], axis=1) + 1e-9
+        return coo_matrix((size, ends[first].T), shape=(len(near), len(near))).tocsr()
+
+    def round_(ring):
+        angle = np.sort(turn[ring])
+        return 2 * np.pi - np.diff(np.append(angle, angle[0] + 2 * np.pi)).max()
+
+    mine = faces[near[faces].all(axis=1)]
+    cut = mine[(along[mine] <= 0).any(axis=1) & (along[mine] > 0).any(axis=1)]
+    spots = np.unique(cut)
+    ring = connected_components(edges(cut, vertices), directed=False)[1][spots]
+    rings = [r for r in (spots[ring == k] for k in np.unique(ring)) if len(r) > 12]
+    if len(rings) < 2:
+        return near
+    first = max(rings, key=round_)
+    sleeves = [r for r in rings if np.quantile(off[r], 0.3) > 1.5 * np.median(off[first])]
+    if not sleeves:
+        return near
+    paths = edges(mine, vertices)
+    arm, rest = (dijkstra(paths, directed=False, indices=start, min_only=True) for start in (first, np.concatenate(sleeves)))
+    return near & (arm <= rest)
 
 
 def fitted(scene, size: Wrists, bind, body, kinds):
@@ -432,7 +636,8 @@ def fitted(scene, size: Wrists, bind, body, kinds):
     vertices, weights, order = vertices.copy(), weights.astype(float).copy(), order.astype(np.int64)
     gone, fists = np.zeros(len(coat.faces), bool), {}
     texture = np.asarray(coat.image.convert("RGB"), float)
-    seen = _sample(texture, *(coat.uv * (texture.shape[1], texture.shape[0]) - 0.5).T)
+    pixels = coat.uv * (texture.shape[1], texture.shape[0]) - 0.5
+    seen, places, drawn, shines = _sample(texture, *pixels.T), {}, {}, {}
     of = coat.source[coat.faces]
     for side, _ in SIDES:
         wrist, turn = bind["hand_" + side]
@@ -442,30 +647,51 @@ def fitted(scene, size: Wrists, bind, body, kinds):
         off = np.linalg.norm(beside, axis=1)
         limb = [bones.index(name + side) for name in ("forearm_", "hand_")]
         share = (weights * np.isin(order, limb)).sum(axis=1)
-        fist = (along > 0) & (along < 9 * pitch) & (off < 6 * pitch) & (share > 0.4)
+        arm = _limb(vertices, of, (along > -3 * pitch) & (along < 9 * pitch) & (off < 6 * pitch) & (share > 0.4), along, off,
+                    np.arctan2(beside @ np.cross(down, turn[:, 0]), beside @ turn[:, 0]))
+        fist = arm & (along > 0)
         mine = fist[of]
         gone |= mine.all(axis=1)
-        # What is painted near the wrist is the end of a sleeve as often as a hand.
-        shown = of[mine.all(axis=1)], coat.faces[mine.all(axis=1)]
-        past = along[shown[0]].min(axis=1) > 0.4 * along[fist].max()
-        fists[side] = vertices[shown[0][past]].mean(axis=1), seen[shown[1][past]].mean(axis=1)
+        near = (arm & (along > -ABOVE * pitch))[of].all(axis=1)
+        shown = coat.faces[near]
+        spots = _surface(np.concatenate([vertices[coat.source], pixels], axis=1), shown, 0.5 * SPOT * pitch)
+        places[side] = wrist, down, turn, pitch
+        fists[side], drawn[side] = _skin(spots[:, :3], _sample(texture, *spots[:, 3:].T), spots[:, 3] < (coat.drawn or np.inf) - 1, places[side])
+        if coat.gloss:
+            gloss = np.asarray(coat.gloss.convert("RGB").resize(coat.image.size), float)
+            shines[side] = np.median(_sample(gloss, *spots[:, 3:].T), axis=0)
         # The forearm ends in a straight cut as wide as the arm is above it, and up to there nothing follows the hand.
         rim = np.zeros(len(vertices), bool)
-        rim[of[mine.any(axis=1) & ~mine.all(axis=1)]] = True
+        # Where the fist touched a sleeve or a skirt further down, the edge stays with the cloth.
+        rim[of[mine.any(axis=1) & (along[of] <= 0).any(axis=1)]] = True
         rim &= fist
-        above = np.flatnonzero((along <= 0) & (along > -1.5 * pitch) & (off < 6 * pitch) & (share > 0.4))
+        above = np.flatnonzero(arm & (along <= 0) & (along > -1.5 * pitch))
         if len(above) > 8:
             alike = _unit(beside[rim]) @ _unit(beside[above]).T
             wide = np.median(off[above][np.argpartition(-alike, 8, axis=1)[:, :8]], axis=1)
             beside[rim] *= np.minimum(1, wide / np.maximum(off[rim], 1e-9))[:, None]
         vertices[rim] = wrist + beside[rim]
-        end = rim | ((along <= 0) & (along > -2.5 * pitch) & (off < 6 * pitch) & (share > 0.4))
-        vertices[end] -= ((1 - size.narrow) * _smooth(1 + np.minimum(along[end], 0) / (2.5 * pitch)))[:, None] * beside[end]
+        end = rim | (arm & (along <= 0) & (along > -2.5 * pitch))
+        slim = (1 - size.narrow) * _smooth(1 + np.minimum(along[end], 0) / (2.5 * pitch))
+        # The ball of a drawn thumb may begin above the cut. It must not stand out over the hand that comes there.
+        most = 0.95 * pitch * max(size.sleeve) + 1.2 * np.maximum(-along[end], 0)
+        keep = np.minimum(1 - slim, most / np.maximum(np.linalg.norm(beside[end], axis=1), 1e-9))
+        vertices[end] -= (1 - keep)[:, None] * beside[end]
         order[order == limb[1]] = limb[0]
+    # A drawn gauntlet is grey and has the hard lights of a mirror. A surface that came with its gloss says itself what is metal.
+    metal = np.concatenate(list(drawn.values()))
+    tint, shine = _steel(metal)
+    plated = bool(np.mean([gloss[2] for gloss in shines.values()]) > 127) if shines else bool(tint < TINT and shine > SHINE)
+    # Cloth that touched the arm at the cut was pulled along with it. What became much longer by that is no cloth any more.
+    longest = lambda points: np.linalg.norm(points[of] - points[of[:, [1, 2, 0]]], axis=2).max(axis=1)  # noqa: E731
+    pulled = longest(vertices)
+    gone |= (pulled > 1.2 * pitch) & (pulled > 2 * longest(body[1]))
     old, painted = len(vertices), len(coat.source)
     coat, vertices, source = drape.closed(coat, vertices, gone)
     # One looks into a sleeve there, so it is dark.
     lid = (coat.faces >= painted).any(axis=1)
+    wide = np.linalg.norm(vertices[coat.source[coat.faces]] - vertices[coat.source[coat.faces[:, [2]]]], axis=2).max(axis=1) > 2.5 * pitch
+    coat, lid = replace(coat, faces=coat.faces[~(lid & wide)]), lid[~(lid & wide)]
     rim, light = coat.source[coat.faces[lid]], np.zeros((len(vertices), 3))
     near = np.zeros(old, int)
     near[coat.source[:painted]] = np.arange(painted)
@@ -478,7 +704,7 @@ def fitted(scene, size: Wrists, bind, body, kinds):
     for side, _ in SIDES:
         wrist, turn = bind["hand_" + side]
         for kind, radius in kinds[side].items():
-            hand = shape(kind, radius / pitch)
+            hand = shape(kind, radius / pitch, plated)
             points, faces = _mesh(hand, size.sleeve)
             facing = normals(points, faces)
             shade = _shade(points, facing, hand, size.sleeve)
@@ -486,7 +712,10 @@ def fitted(scene, size: Wrists, bind, body, kinds):
             if side == "left":
                 faces = faces[:, ::-1]
             place = wrist + local @ turn.T
-            colour = _tinted(place, *fists[side], pitch)
+            open_ = _mirror(pitch * (_straight(points, hand, _distance(points, hand, size.sleeve)[1]) - WRIST), side)
+            colour = _painted(wrist + open_ @ turn.T, fists[side], places[side])
+            if plated:
+                colour = _polished(colour, facing, metal)
             name = "hand_" + side
             if len(kinds[side]) > 1:
                 name = f"{kind}_{side}"
@@ -500,12 +729,12 @@ def fitted(scene, size: Wrists, bind, body, kinds):
             row = np.zeros((len(points), len(bones)))
             row[:, bones.index("forearm_" + side)] = 1 - t
             row[:, bones.index(name)] += t
-            coat = added(coat, len(vertices), faces, np.clip(colour * shade[:, None], 0, 255))
+            coat = added(coat, len(vertices), faces, np.clip(colour * shade[:, None], 0, 255), shines.get(side))
             vertices, full = np.concatenate([vertices, place]), np.concatenate([full, row])
     from ..articulation.motion import dense_to_sparse
 
     order, weights = dense_to_sparse(full, 4)
-    report = {"finger_m": round(pitch, 4), "shapes": {side: {kind: round(radius, 4) for kind, radius in kinds[side].items()} for side in kinds}}
+    report = {"finger_m": round(pitch, 4), "plated": plated, "tint_and_shine": [round(tint, 3), round(shine, 2)], "shapes": {side: {kind: round(radius, 4) for kind, radius in kinds[side].items()} for side in kinds}}
     return tuple(bones), vertices, coat, order.astype(np.uint16), weights, report
 
 
@@ -771,9 +1000,9 @@ def inside(vertices, faces, pitch):
     return np.column_stack([(np.argwhere(seen) + low + 0.5) * cell, np.maximum(depth, deep)[seen]])
 
 
-def laid(vertices, grip: Grip, roll=0.0):
-    """A thing with its shaft in the middle of the fist, along +Y, and its edge ahead, along +Z. `roll` turns it further, in degrees."""
-    return (vertices - grip.at) @ _hands(grip.along, grip.ahead) @ combat._r(np.radians(roll), 1).T
+def laid(vertices, grip: Grip):
+    """A thing with its shaft in the middle of the fist, along +Y, and its edge ahead, along +Z."""
+    return (vertices - grip.at) @ _hands(grip.along, grip.ahead)
 
 
 def within(kind, radius, pitch, side):
@@ -782,6 +1011,7 @@ def within(kind, radius, pitch, side):
 
 
 LOOSE = Limits((-10, 16), (-12, 22), 55)  # an empty hand
+LIFT = 5  # finger's breadths, at most, by which a fist goes to a better place on the way of its shaft
 LONG = 8  # palms of the kit from the fist to the place on a weapon whose way counts
 OVER = -2.35  # finger's breadths from the arrow of a bow to the middle of the fist below it
 
@@ -808,25 +1038,37 @@ def _fading(values, much, keep=0.86):
     return out
 
 
-def _edge(scene, poses, place, hand, single, size, lands):
-    """How far a weapon is turned in the fist, once for a whole clip. A round shaft can be held any way round, and it is held so that
-    the edge goes ahead where a blow lands. As far as that is hardly worse for it, the broad side is turned to who stands in front.
-    `size` is the length of a palm, and `lands` tells how near every pose is to the moment in which a strike meets its target."""
+def _edge(scene, poses, place, hand, single, size, clock, blows):
+    """How far a weapon is turned about its shaft in the fist, for every pose. A round shaft can be held any way round.
+
+    Each of the `blows` (start, landing and end in seconds) lands with the edge ahead: the blade lies in the plane in which its head
+    swings, so from beside the swing one sees it broad. Two blows of a clip may swing in two planes. The fist shifts on the shaft
+    while it winds up, never while it swings, and back after the blow. A thrust has no side. In between, the broad side is turned to
+    who stands in front. `size` is the length of a palm."""
     turn, origin = drape._worlds(scene, poses, ("chest",))["chest"]
     axes = turn @ hand
     tip = origin + np.einsum("nij,nj->ni", turn, place) + LONG * size * axes[..., 1]
     way = np.gradient(tip, axis=0) / size if len(tip) > 1 else tip * 0
     seen = lambda v: (_dot(v, axes[..., 0]), _dot(v, axes[..., 2]))  # noqa: E731
-    angle = np.radians(np.arange(0, 360, 3))
-    out = np.stack([np.sin(angle), np.cos(angle)])
     x, z = seen(way)
-    speed = np.hypot(x, z)
-    quick = _smooth((speed - 0.5) / 1.0)
-    ahead = (np.stack([x, z], axis=-1) / np.maximum(speed, 1e-9)[:, None]) @ out
-    much = quick * speed * lands
-    leads = much @ (ahead if single else ahead**2) / max(much.sum(), 1.0)
-    front = (1 - quick) @ (np.stack(seen(np.array([0, 0, 1.0])), axis=-1) @ out) ** 2 / max((1 - quick).sum(), 1.0)
-    return float(angle[np.argmin(np.where(leads > leads.max() - 0.05, front - 0.02 * np.cos(angle), np.inf))])
+    speed, same = np.hypot(x, z), 1 if single else 2  # a blade that is alike on both sides looks as before after half a turn
+    apart = lambda one, two: np.angle(np.exp(1j * same * (one - two))) / same  # noqa: E731
+    found = []
+    for start, lands, stop in blows:
+        near = np.exp(-(((clock - lands) / 0.05) ** 2)) * speed
+        if near @ speed > 0.5 * near.sum():
+            found.append((start, lands, stop, np.angle(near @ np.exp(1j * same * np.arctan2(x, z))) / same))
+    angle = np.radians(np.arange(0, 360, 3))
+    calm = 1 - _smooth((speed - 0.5) / 1.0)
+    out = np.stack([np.sin(angle), np.cos(angle)])
+    front = calm @ (np.stack(seen(np.array([0, 0, 1.0])), axis=-1) @ out) ** 2 / max(calm.sum(), 1.0)
+    much = np.max([np.abs(apart(at, angle)) for *_, at in found], axis=0) if found else angle * 0
+    rest = angle[np.argmin(front - 0.02 * np.cos(angle) + 0.1 * much + (much > np.radians(100)))]
+    held = np.full(len(poses), rest)
+    for start, lands, stop, at in found:
+        there, back = _smooth((clock - start) / (0.7 * (lands - start) + 1e-9)), _smooth((stop - clock) / (0.7 * (stop - lands) + 1e-9))
+        held += apart(at, rest) * np.minimum(there, back)
+    return held, [round(float(np.degrees(apart(at, rest)))) for *_, at in found]
 
 
 def _girth(points, pitch, sectors=24):
@@ -894,9 +1136,30 @@ def _drawn(scene, task: Task, poses, spot, way, nock, start):
     return start + _even(minimum_filter1d(share, 5), 2.0) * (nock - start)
 
 
-def solve(scene, task: Task, limits: Limits, poses, lands, report):
-    """Close the hands on what they hold in every pose of a clip. `lands` tells how near each of them is to the moment in which a
-    strike meets its target.
+def _raised(arm: _Arm, task: Task, limits, spot, along, pole):
+    """Where a fist has to be so that its wrist can point a shaft in the direction `along`, while nothing moves fast.
+
+    A hand far below its elbow cannot hold a sword upright. The blade would lean to whoever stands in front, who then sees little of
+    it. Someone who stands or walks lifts the fist instead, along the shaft, so that the shaft stays on its line."""
+    tip = spot + LONG * task.palm * along
+    pace = np.linalg.norm(np.gradient(tip, axis=0), axis=1) / task.palm if len(tip) > 1 else np.zeros(len(tip))
+    calm = _even(1 - _smooth((pace - 0.15) / 0.35), 6.0)
+    # The angles between forearm and shaft that a wrist reaches, with a little to spare.
+    least, most = (np.radians(90 - at) - LEAN for at in (limits.aside[1] - 5, limits.aside[0] + 5))
+    moved, way = np.zeros(len(spot)), spot - pole
+    for _ in range(5):
+        fist = spot + moved[:, None] * along
+        elbow = arm.bent(fist - np.linalg.norm(arm.offset) * _unit(way), pole, np.zeros(len(spot)))[0]
+        way = fist - elbow
+        up = _dot(way, along)
+        off = np.linalg.norm(way - up[:, None] * along, axis=1)
+        moved = np.clip(moved + np.clip(up, off / np.tan(most), off / np.tan(least)) - up, -LIFT * task.pitch, LIFT * task.pitch)
+    return spot + (calm * _even(moved, 4.0))[:, None] * along
+
+
+def solve(scene, task: Task, limits: Limits, poses, clock, blows, report):
+    """Close the hands on what they hold in every pose of a clip. `clock` tells when each of them is, and `blows` when a strike starts,
+    meets its target and ends.
 
     The kit says where a thing is and where it points. It holds it with a rigid fist straight in front of the forearm. Here the
     wrist, the elbow and the other hand are found that hold it there."""
@@ -912,7 +1175,10 @@ def solve(scene, task: Task, limits: Limits, poses, lands, report):
         elbow = arm.shoulder - arm.upper * upper[..., 1]
         # The kit's fist lies straight on from the forearm, and what it holds has the axes of the hand.
         meant[side] = elbow - (arm.fore + task.palm) * fore[..., 1]
-        asked[side] = elbow, _outside(scene, task, poses, meant[side]), fore @ turns("hand_" + side)
+        axes, spot = fore @ turns("hand_" + side), meant[side]
+        if side in task.single:
+            spot = _raised(arm, task, limits, spot, axes[..., 1], elbow)
+        asked[side] = elbow, _outside(scene, task, poses, spot), axes
 
     def close(side, spot, along, hold, wish=None, sure=None):
         """`hold` tells for every moment how much this hand holds something. An empty one hangs as it likes."""
@@ -926,7 +1192,7 @@ def solve(scene, task: Task, limits: Limits, poses, lands, report):
         _, place, axes = asked[side]
         return place + _fading(spot - place, much), axes[..., 1] + _fading(along - axes[..., 1], much)
 
-    helps, gap, turned_in = nothing, nothing[:0], {}
+    helps, gap, turned_in, shifts = nothing, nothing[:0], {}, {}
     if task.hands["left"] == "bow":
         start = task.gear * combat.BOW_TIP[1]
         nock = task.gear * np.array([pose["arrow", "translation"][2] for pose in poses], float)
@@ -976,8 +1242,13 @@ def solve(scene, task: Task, limits: Limits, poses, lands, report):
         elif task.hands["left"] != "shield":
             close("left", asked["left"][1], asked["left"][2][..., 1], nothing + (task.hands["left"] is not None))
     for side, single in task.single.items():
-        angle = turned_in[side] = _edge(scene, poses, things[side][0], things[side][1], single, task.palm, lands)
-        scene.doc["nodes"][scene.ids[task.hands[side]]]["rotation"] = [0.0, float(np.sin(angle / 2)), 0.0, float(np.cos(angle / 2))]
+        angle, shifts[side] = _edge(scene, poses, things[side][0], things[side][1], single, task.palm, clock, blows)
+        turned_in[side], slot = angle[0], task.hands[side]
+        about = np.column_stack([angle * 0, np.sin(angle / 2), angle * 0, np.cos(angle / 2)])
+        scene.doc["nodes"][scene.ids[slot]]["rotation"] = about[0].tolist()
+        if np.ptp(angle) > 1e-6:
+            for pose, value in zip(poses, about):
+                pose[slot, "rotation"] = value
     turned = {"hand_" + side: np.broadcast_to(GRIP, (count, 3, 3)) for side, _ in SIDES if side not in hands}
     for side, (hand, frame, elbow) in hands.items():
         way = _unit(arms[side].shoulder - elbow)
@@ -1000,6 +1271,7 @@ def solve(scene, task: Task, limits: Limits, poses, lands, report):
     holding = [side for side in things if task.hands[side]]
     report["turned_from_the_motion_deg"] = {side: most(np.degrees(np.arccos(np.clip(_dot(things[side][1][..., 1], asked[side][2][..., 1]), -1, 1)))) for side in holding}
     report["edge_from_the_knuckles_deg"] = {side: round(float(np.degrees(angle))) for side, angle in turned_in.items()}
+    report["edge_shifts_for_a_blow_deg"] = shifts
     report["moved_from_the_motion_m"] = {side: most(np.linalg.norm(things[side][0] - meant[side], axis=1)) for side in holding}
     if len(gap):
         report["second_hand"] = {**({"draw_m": most(start - nock[loaded])} if task.hands["left"] == "bow" else {}), "moments": round(float((helps > 0.5).mean()), 3), "off_m": most(gap)}

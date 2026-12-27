@@ -33,6 +33,7 @@ class Coat:
     image: Image.Image
     report: dict
     gloss: Image.Image | None = None  # roughness in green and metal in blue, where the paint came with them
+    drawn: int | None = None  # columns of the picture that are drawings. Beyond them are the colours of what no drawing shows
 
 
 @dataclass(frozen=True)
@@ -309,8 +310,9 @@ def _cells(image, three, left, rows):
     return origin[:, None] + np.array([(0.5, 0.5), (CELL - 1.5, 0.5), (0.5, CELL - 1.5)])
 
 
-def added(coat: Coat, first: int, faces, colour) -> Coat:
-    """A coat that goes on over more triangles. Their points come after the `first` ones and have a colour each."""
+def added(coat: Coat, first: int, faces, colour, shine=None) -> Coat:
+    """A coat that goes on over more triangles. Their points come after the `first` ones and have a colour each. `shine` is their gloss,
+    where the coat has any, or else they shine as the rest of the figure does."""
     old = np.asarray(coat.image.convert("RGB"), np.float32)
     height, width = old.shape[:2]
     rows = height // CELL
@@ -320,9 +322,9 @@ def added(coat: Coat, first: int, faces, colour) -> Coat:
     spots = _cells(image, colour[faces], width, rows).reshape(-1, 2) / (width + more, height)
     gloss = coat.gloss
     if gloss:
-        # It shines as the rest of the figure does.
         gloss = gloss.convert("RGB").resize((width, height))
-        wide = Image.new("RGB", (width + more, height), tuple(int(v) for v in np.median(np.asarray(gloss).reshape(-1, 3), axis=0)))
+        shine = np.median(np.asarray(gloss).reshape(-1, 3), axis=0) if shine is None else shine
+        wide = Image.new("RGB", (width + more, height), tuple(int(v) for v in shine))
         wide.paste(gloss, (0, 0))
         gloss = wide
     return replace(
@@ -366,7 +368,7 @@ def _atlas(vertices, faces, views, colour, report):
         uv.append((_cells(image, colour[faces[blank]], left, rows) / (width, height)).reshape(-1, 2))
     source = np.concatenate(source)
     report = {**report, "drawn_faces": round(float(drawn.mean()), 4), "texture": [width, height]}
-    return Coat(source, corner, np.concatenate(uv), Image.fromarray(np.rint(image).astype(np.uint8)), report)
+    return Coat(source, corner, np.concatenate(uv), Image.fromarray(np.rint(image).astype(np.uint8)), report, drawn=sum(widths))
 
 
 def textures(coat: Coat, glow=None) -> tuple[bytes, bytes | None, bytes | None]:

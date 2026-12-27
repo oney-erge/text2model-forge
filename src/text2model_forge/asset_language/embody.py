@@ -854,15 +854,14 @@ def _held(scene, program, build, pitch, props, grips, kinds, parts, trunk, repor
             shelf = float(np.quantile(v[np.abs(v[:, 1]) < 0.03, 0], 0.98)) + 0.008
         else:
             seats[slot] = offsets[side]
-            props[slot] = holding.laid(v, grips[slot], parts[slot].sculpt.roll), coat
+            props[slot] = holding.laid(v, grips[slot]), coat
     report["things"] = {slot: {"radius_m": round(grip.radius, 4), "moved_m": round(float(np.linalg.norm(grip.at)), 3)} for slot, grip in grips.items()}
     task = holding.Task(slots, offsets, build.palm, pitch, {side: grips[slot].single for side, slot in slots.items() if slot in ("weapon", "offhand")}, grips["weapon"].ends if "weapon" in grips else (0.0, 0.0), shelf * build.gear, build.gear, trunk)
     limits = resolve_settings().get("hold")
 
     def follow(poses, intervals, clock):
-        lands = np.array([i["contact_s"] for i in intervals if "strike" in i] or [np.inf])
-        near = np.exp(-((np.array(clock)[:, None] - lands) / 0.05) ** 2).max(axis=1)
-        poses = holding.solve(scene, task, holding.Limits(**limits), poses, near, report)
+        blows = [(i["start_s"], i["contact_s"], i["end_s"]) for i in intervals if "strike" in i]
+        poses = holding.solve(scene, task, holding.Limits(**limits), poses, np.array(clock), blows, report)
         return after(poses, intervals, clock) if after else poses
 
     return seats, follow

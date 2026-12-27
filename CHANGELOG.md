@@ -42,9 +42,10 @@ period, minor versions may change experimental worker and UI contracts.
 ### Added
 
 - **Hands that hold.** `hands with fingers` gives a sculpted figure hands with four fingers and a thumb in place of the fists it was
-  drawn with, in the same size and colours, closed around the shaft of what it holds. A weapon finds its own shaft, thickness and
-  edge, lies in the fist the right way round and does not turn there in any move. Hands stay outside a stout body, a wrist bends as far
-  as a wrist does, and blows land with the edge. The second hand closes on a haft, an archer's
+  drawn with, in the same size and with the skin or glove that was drawn, closed around the shaft of what it holds. A fist drawn in steel becomes a
+  gauntlet of plates. A weapon finds its own shaft, thickness and edge and lies in the fist the right way round. Every blow lands with
+  the edge in the plane of its swing, and who stands holds a sword upright. Hands stay outside a stout body and a wrist bends as far as
+  a wrist does. The second hand closes on a haft, an archer's
   fingers take the string and stop at the body, an arrow is there only while the string is held, and a shield lies against the arm.
   Programs without the line come out the same to the byte.
 - **Long clothes hang and swing.** `drape body` cuts a robe, a skirt or the tails of a coat off the legs of a sculpted body and hangs
