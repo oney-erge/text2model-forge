@@ -23,15 +23,15 @@ from .program import Temper
 SIDES = (("right", -1), ("left", 1))
 PLATE_REACH = 0.61  # arm length of the kit's plate body in metres, which the hand spacings are given for
 # Fraction of the phase at which the weapon meets its target, the arrow leaves or the shield is set.
-CONTACT = {"throw": 0.46, "sling": 0.52, "slash": 0.40, "chop": 0.44, "smash": 0.46, "flurry": 0.36, "thrust": 0.42, "bash": 0.40, "sweep": 0.50, "slam": 0.56, "leap": 0.62,
+CONTACT = {"throw": 0.46, "hurl": 0.46, "sling": 0.52, "slash": 0.40, "chop": 0.44, "smash": 0.46, "flurry": 0.36, "thrust": 0.42, "bash": 0.40, "sweep": 0.50, "slam": 0.56, "leap": 0.62,
            "skewer": 0.42, "impale": 0.56, "cleave": 0.43, "cast": 0.46, "invoke": 0.52, "roar": 0.46,
            "shoot": 0.60, "power": 0.68, "block": 0.30, "parry": 0.30, "hit": 0.20, "stagger": 0.08, "fall": 0.70}
 # What is thrown is gone from the contact on. From this fraction of the phase the hand has taken the next one from the belt.
-TAKEN = 0.86
+THROWN, TAKEN = {"throw", "hurl"}, 0.86
 STYLE = {"sword": "slash", "flamberge": "slash", "dagger": "slash", "mace": "chop", "club": "chop", "axe": "smash", "maul": "smash"}
 # Attacks a program can name on a phase, the action they belong to and a part they need.
 STRIKES = {
-    "throw": ("swing", "weapon"), "sling": ("swing", "weapon"),
+    "throw": ("swing", "weapon"), "hurl": ("swing", "weapon"), "sling": ("swing", "weapon"),
     "slash": ("swing", None), "chop": ("swing", None), "smash": ("swing", None), "flurry": ("swing", "offhand"), "thrust": ("swing", None),
     "bash": ("swing", "shield"), "sweep": ("swing", None), "slam": ("swing", None), "leap": ("swing", None),
     "skewer": ("swing", None), "impale": ("swing", None), "cleave": ("swing", None),
@@ -42,7 +42,7 @@ STRIKES = {
 # Attacks that put the left hand on the haft when it is free.
 TWO_HANDED = {"smash", "slam", "sweep", "skewer", "impale", "cleave"}
 # Actions that leave the left hand free even for a fighter whose stance holds the weapon with both.
-ONE_HANDED = {"throw", "sling", "cast", "invoke", "roar", "hit", "stagger"}
+ONE_HANDED = {"throw", "hurl", "sling", "cast", "invoke", "roar", "hit", "stagger"}
 # Parts that fill a hand. Who carries none of them strikes with the hands themselves.
 HELD = {"weapon", "offhand", "bow"}
 # Metres from the right hand to the left along the weapon of a plate body. A sword's second hand sits below the first.
@@ -102,6 +102,18 @@ SCORES = {
         (.58, dict(right=(-.24, -.12, .97), aim=(.90, .25, .36), turn=.52, lean=.40, sink=.20, ahead=.38)),
         (.70, dict(right=(-.30, -.44, .72), aim=(.92, -.05, .38), turn=.34, lean=.28, sink=.16, ahead=.32, lf=(.08, .58, 0), rf=(.10, -.33, 0))),
         (.86, dict(right=(-.02, -.30, .40), aim=(.55, .82, .15), left=(.44, -.42, .20), turn=-.10, lean=.06, ahead=.10)),
+    ],
+    # A spear beside the ear with its point on the target all the way, and the whole body behind the arm. The next one comes from
+    # over the shoulder.
+    "hurl": [
+        (.26, dict(right=(-.50, .50, -.46), aim=(.08, .10, .99), left=(.22, .12, .88),
+                   turn=-.82, lean=-.20, sink=.10, ahead=-.18, rf=(.10, -.36, 0), lf=(.08, .12, .16))),
+        (.38, dict(right=(-.42, .64, .16), aim=(.03, .24, .97), turn=-.24, lean=.04, ahead=.12, lf=(.08, .52, .06))),
+        (.46, dict(right=(-.28, .44, .90), aim=(0, .32, .95), left=(.50, -.34, -.12),
+                   turn=.42, lean=.28, ahead=.38, sink=.16, lf=(.08, .64, 0), rf=(.10, -.42, 0))),
+        (.57, dict(right=(-.08, -.14, .96), aim=(.10, -.40, .91), turn=.60, lean=.44, sink=.24, ahead=.42)),
+        (.68, dict(right=(.02, -.46, .66), aim=(.10, -.20, .97), turn=.40, lean=.32, sink=.20, ahead=.36, lf=(.08, .62, 0), rf=(.10, -.40, 0))),
+        (.86, dict(right=(-.58, .20, .02), aim=(.04, .98, .20), left=(.44, -.40, .24), turn=-.34, lean=.02, sink=.08, ahead=.12)),
     ],
     # Keep the launcher in the hand. The payload leaves the far end at the top of the forward arc.
     "sling": [
@@ -863,7 +875,7 @@ def pose(actor, action, u, seconds, start, cycles=0, strike=None):
                 on = np.asarray(hand, float) + upright_to(aim) @ (0, 0, nock * b.gear) / actor.reach
                 taken = _smooth((u - start_draw + 0.10) / 0.10)
                 targets["right"] = (targets["right"][0] + taken * (on - targets["right"][0]), targets["right"][1])
-        if name == "throw":
+        if name in THROWN:
             out["weapon", "scale"] = np.full(3, 0.001 if actor.contact[name] <= u + 1e-6 and u < TAKEN else 1.0)
 
     # Lying down is one straight line. Everything else coils and leans from the waist.

@@ -985,7 +985,7 @@ def taken(program, props, pitch):
     strikes = [combat.score(SimpleNamespace(shapes={p.id: p.shape for p in program.parts}, strikes={**combat.STRIKES, **{a.id: ("swing", None) for a in program.attacks}}), "swing", p.strike)
                for p in program.phases if p.action == "swing"]
     empty = {"grip": thin} if not grips and set(strikes) - combat.ONE_HANDED else {"rest": 0.0}
-    right = {**({"open": 0.0} if "throw" in strikes else {}), "grip": grips["weapon"].radius} if "weapon" in grips else {"rest": 0.0, "hook": 0.0} if "bow" in grips else empty
+    right = {**({"open": 0.0} if combat.THROWN & set(strikes) else {}), "grip": grips["weapon"].radius} if "weapon" in grips else {"rest": 0.0, "hook": 0.0} if "bow" in grips else empty
     if other := next((grips[slot] for slot in ("bow", "offhand") if slot in grips), None):
         left = {"grip": other.radius}
     elif "shield" in props:

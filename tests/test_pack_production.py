@@ -42,15 +42,15 @@ def test_handle_fit_preserves_ends_and_shape_of_thin_handles():
     assert np.array_equal(embody.fit_handle(narrow, mesh.faces, .07)[0], narrow)
 
 
-@pytest.mark.parametrize("strike,origin", [("throw", "grip"), ("sling", "tip")])
+@pytest.mark.parametrize("strike,origin", [("throw", "grip"), ("hurl", "grip"), ("sling", "tip")])
 def test_release_is_authored_and_timed(strike, origin):
     p = parse(BASE + "kit armour\n" + VIEWS + f"strike cut {strike}\n")
     _, report = packing.compiled(p)
     phase = next(s for s in report["intervals"] if s["phase"] == "cut")
     back = phase["release"].get("back_s")
-    assert phase["release"] == {"part": "weapon", "origin": origin, "detach": strike == "throw", **({"back_s": back} if back else {})}
+    assert phase["release"] == {"part": "weapon", "origin": origin, "detach": origin == "grip", **({"back_s": back} if back else {})}
     # Who has thrown takes the next one before the phase ends, so that nothing appears in the hand of somebody who stands.
-    assert (back is not None and phase["contact_s"] < back < phase["end_s"]) == (strike == "throw")
+    assert (back is not None and phase["contact_s"] < back < phase["end_s"]) == (origin == "grip")
     attack = next(s for s in spriting.plan(p, report) if s["name"] == "attack")
     assert attack["release"] == phase["release"]
     assert attack["times"][4] == pytest.approx(phase["contact_s"])

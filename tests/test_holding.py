@@ -392,6 +392,17 @@ def test_a_thrown_axe_leaves_an_open_hand_and_the_next_one_comes_from_the_belt(a
     assert hand[leaves, 2] - hand[behind, 2] > reach and np.linalg.norm(hand[leaves] - shoulder) > 0.9 * reach
 
 
+def test_a_spear_keeps_its_point_ahead_until_it_leaves(art):
+    data, report = embody.preview(parse(BODY + AXE + HANDS + MOVES + "strike c hurl\n"), art / "axe")
+    clip = Pose(data)
+    blow = next(i for i in report["intervals"] if "strike" in i)
+    drawn = blow["start_s"] + 0.26 * (blow["end_s"] - blow["start_s"])
+    held = [i for i, t in enumerate(clip.times) if drawn - 1e-4 <= t < blow["contact_s"] - 1e-4]
+    ahead = [clip.world("weapon", i)[2, 1] / np.linalg.norm(clip.world("weapon", i)[:3, 1]) for i in held]
+    hand, head = (np.stack([clip.world(name, i)[:3, 3] for i in held]) for name in ("hand_right", "head"))
+    assert len(held) > 3 and min(ahead) > 0.8 and (hand[:, 1] > head[:, 1]).all()
+
+
 def test_finger_size_changes_binding_without_redrawing_the_body():
     from text2model_forge.asset_language.program import recipes
 

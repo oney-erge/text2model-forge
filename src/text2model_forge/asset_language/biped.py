@@ -446,8 +446,8 @@ def _motion(scene, program, build=PLATE, settle=lambda pose: pose, follow=None):
             extra = {"contact_s": start + duration * actor.contact[combat.score(actor, p.action, p.strike)]}
             if p.action in ("swing", "shoot"):
                 extra["strike"] = combat.score(actor, p.action, p.strike)
-                if extra["strike"] in ("throw", "sling"):
-                    detach = extra["strike"] == "throw"
+                if extra["strike"] in combat.THROWN | {"sling"}:
+                    detach = extra["strike"] in combat.THROWN
                     extra["release"] = {"part": p.target, "origin": "grip" if detach else "tip", "detach": detach,
                                         **({"back_s": start + duration * combat.TAKEN} if detach else {})}
         return steps, travel, extra
