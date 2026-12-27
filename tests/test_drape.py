@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from test_sculpted_fighter import BACK, FRONT, WORDS, Pose, person, silhouette
+from test_sculpted_fighter import BACK, FRONT, SHOULDER, WORDS, WRIST, Pose, person, silhouette, skin
 
 from text2model_forge.asset_language import drape, embody
 from text2model_forge.asset_language.rig_import import BASIS
@@ -170,6 +170,39 @@ def test_a_cloak_right_behind_an_arm_keeps_its_front(tmp_path, monkeypatch):
     between = (y > 0.92) & (y < 1.2) & (np.abs(x) > 0.3)
     arm = owner > 0
     assert arm[between & (np.abs(z) < 0.03)].mean() > 0.9 and not arm[between & (z < -0.065)].any()
+
+
+def marked(*limbs, on_one_side=()):
+    """The points of someone made of a trunk and `limbs` on both sides, and which of them are an arm."""
+    both = [(np.multiply(a, (side, 1, 1)), np.multiply(b, (side, 1, 1)), r) for a, b, r in limbs for side in (-1, 1)]
+    mesh = skin([((0, 0.8, 0), (0, 1.38, 0), 0.19), *both, *on_one_side], (-0.84, -0.06, -0.4), (86, 97, 40))
+    vertices, joints = np.asarray(mesh.vertices), SimpleNamespace(height=1.8, shoulder=SHOULDER, wrist=WRIST)
+    return *vertices.T, drape.limbs(vertices, np.asarray(mesh.faces), joints)[0] > 0
+
+
+def test_a_sleeve_that_lies_on_the_body_is_marked_as_the_other_one():
+    arm = [(SHOULDER, WRIST, 0.055), (WRIST, (0.68, 0.76, 0), 0.075)]
+    sleeve = [((x, 1.45 - 0.9 * x, 0), (x, 0.9, 0), 0.04) for x in np.linspace(0.36, 0.6, 9)]
+    bag = [((0.1, y, 0), (0.33, y, 0), 0.05) for y in np.arange(0.86, 1.4, 0.05)]
+    x, y, _, arm = marked(*arm, *sleeve, on_one_side=bag)
+    hangs = (y > 0.88) & (y < 1.1) & (np.abs(x) > 0.4)
+    assert arm[hangs & (x < 0)].mean() > 0.98 and arm[hangs & (x > 0)].mean() > 0.98
+
+
+def test_an_elbow_behind_the_line_of_the_arm_is_the_arm():
+    elbow = (0.5, 1.1, -0.15)
+    coat = [((0.1, y, -0.1), (0.5, y, -0.15), 0.02) for y in np.arange(0.94, 1.3, 0.02)]
+    x, y, _, arm = marked((SHOULDER, elbow, 0.055), (elbow, WRIST, 0.055), (WRIST, (0.68, 0.76, 0), 0.075), *coat)
+    assert arm[(y > 1.0) & (y < 1.18) & (np.abs(x) > 0.53)].mean() > 0.98
+
+
+def test_a_strip_of_a_cloak_that_is_grown_to_an_arm_is_not_the_arm():
+    arm = [(SHOULDER, WRIST, 0.055), (WRIST, (0.68, 0.76, 0), 0.075)]
+    strip = [((0, 1.3, -0.1), (0.5, 1.3, -0.3), 0.04), ((0.5, 1.3, -0.3), (0.5, 0.6, -0.3), 0.04)]
+    grown = [((0.5, y, 0), (0.5, y, -0.3), 0.03) for y in (1.02, 1.06, 1.1)]
+    x, y, z, arm = marked(*arm, *strip, *grown)
+    here = (y > 0.96) & (y < 1.16) & (np.abs(x) > 0.4)
+    assert arm[here & (np.abs(z) < 0.05)].mean() > 0.9 and not arm[here & (z < -0.17)].any()
 
 
 def test_the_cloth_right_behind_an_arm_does_not_follow_it(art, monkeypatch):
