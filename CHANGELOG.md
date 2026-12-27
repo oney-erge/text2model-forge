@@ -21,6 +21,8 @@ period, minor versions may change experimental worker and UI contracts.
   lies from the bone. What sticks out between the tails of a coat went to the cloth, and folds that touch the leg stayed on it as
   loose crumbs. Each side now gives up what it cannot hold: cloth comes down from the waist, and what the body shows below the waist
   belongs to a foot, a hand or the trunk.
+- **A thumb and the tip of a wing floated beside a figure in long clothes.** Where an arm is cut free of the robe, a small piece could
+  lose the arm as well. What the cut would leave without any other hold is counted to the arm now.
 - **A weapon floated beside a figure that stretched out an arm.** Both arms are taken to hang alike, so one that points sideways, or a
   scabbard taken for an arm, put both hands into the air. A body that is to hold something is now refused when its hands are not
   where its arms should end. Of 143 fighters with something in their hands this found the five whose weapons floated and no other.

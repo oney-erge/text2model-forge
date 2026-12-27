@@ -130,6 +130,18 @@ def test_a_hand_that_is_grown_together_with_the_robe_comes_free(art, hung):
     assert hung[1]["binding"]["method"] == "volume-local" and hung[1]["drape"]["triangles_cut_from_arms"] > 0
 
 
+def test_a_thumb_that_stands_off_the_hand_stays_on_the_arm(tmp_path, monkeypatch):
+    seen, limbs = [], drape.limbs
+    monkeypatch.setattr(drape, "limbs", lambda *of: seen.append((of, limbs(*of))) or seen[0][1])
+    thumb = [((0.7, 0.8, 0.05), (0.9, 0.66, 0.2), 0.03), ((0.9, 0.66, 0.2), (0.9, 0.6, 0.2), 0.03)]
+    embody.preview(parse(ALONE + 'drape body\nphase a idle body 1.0 1 "a"\n'), drawn(tmp_path, person(*robe(), *thumb)))
+    (vertices, faces, joints), (owner, free) = seen[0]
+    assert (owner[vertices[:, 0] > 0.8] > 0).all()
+    # With the arms cut off the robe there are the body and the two arms, and nothing between them.
+    kept = faces[~drape.bridges(vertices, faces, owner, free, joints.height)]
+    assert len(np.unique(drape._pieces(kept, len(vertices))[kept[:, 0]])) == 3
+
+
 def test_the_robe_moves_as_cloth_and_stays_outside_of_the_legs(hung):
     clip, spans = Pose(hung[0]), {i["phase"]: i for i in hung[1]["intervals"]}
     place, weights, owner, names = skin_of(clip)

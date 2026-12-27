@@ -127,7 +127,18 @@ def limbs(vertices, faces, joints):
             near = np.where(out > 0, (np.hypot(out, deep) < reach) & (j not in alone), deep < 1.5 * reach)
             owner[:, j][near & solid[:, j]] = mark
     cells = np.clip(np.floor((vertices - origin) / size).astype(int), 0, np.array(solid.shape) - 1)
-    return owner[tuple(cells.T)], free
+    owner = owner[tuple(cells.T)]
+    # What the cut would leave without any hold but the arm is a part of the arm: a thumb, or the tip of a wing.
+    glued = bridges(vertices, faces, owner, free, height)
+    piece, kept = _pieces(faces[~glued], len(vertices)), faces[~glued]
+    size, arm = np.bincount(piece[kept[:, 0]], minlength=len(vertices)), np.zeros(len(vertices), bool)
+    arm[piece[owner > 0]] = True
+    loose = (size > 0) & ~arm & (np.arange(len(vertices)) != size.argmax())
+    for mark in (1, 2):
+        beside = faces[glued & (owner[faces].max(axis=1) == mark)]
+        held = np.unique(piece[beside])
+        owner[np.isin(piece, held[loose[held]])] = mark
+    return owner, free
 
 
 def bridges(vertices, faces, owner, free, height):
