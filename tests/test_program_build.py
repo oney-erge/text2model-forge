@@ -486,3 +486,136 @@ def test_a_kept_effect_leans_when_its_turn_changes(tmp_path, monkeypatch):
     assert shape() == (95, 40, 105, 160)
     assert sculpting.sculpt(parse(upright + " turn 90\n"), tmp_path)["parts"]["flame"]["drawing"]["cut_again"] and shape() == (40, 95, 160, 105)
     assert "cut_again" not in sculpting.sculpt(parse(upright + " turn 90\n"), tmp_path)["parts"]["flame"]["drawing"] and len(calls) == 1
+
+
+@pytest.mark.parametrize("stage", ["drawings", "models", "files"])
+def test_failed_batch_keeps_previous_delivery_and_names_only_failed_members(tmp_path, monkeypatch, stage):
+    pack = _pack(tmp_path, 'deliver "one.forge" to "A"\ndeliver "two.forge" to "B"\n', one=THINGS, two=THINGS)
+    monkeypatch.setattr(sculpting, "sculpt_together", lambda *a, **kw: {"two": "timeout"})
+    monkeypatch.setattr(packing, "make", lambda *a, **kw: pytest.fail("unexpected implicit retry"))
+    work, out = tmp_path / "work", tmp_path / "out"
+    result = packing.build(pack, work, out, stop_after=stage)
+    assert result["status"] == "blocked" and result["failed"] == {"two": "timeout"}
+    assert result["retry_only"] == ["two"]
+    assert not out.exists() and not (work / "pack.json").exists()
+
+
+def test_check_work_before_starting_a_drawing(tmp_path, monkeypatch, drawn):
+    pack = _pack(tmp_path, 'deliver "things.forge" to "Art"\n', things=THINGS)
+    packing.build(pack, tmp_path / "work", tmp_path / "game", blender="blender")
+    monkeypatch.setattr(sculpting, "sculpt_together", lambda *a, **kw: pytest.fail("started a drawing"))
+    with pytest.raises(ValueError, match="use another work folder"):
+        packing.build(pack, tmp_path / "work", tmp_path / "elsewhere", stop_after="drawings")
+
+
+def test_audit_compares_images_and_source_without_writing(tmp_path, blender):
+    from text2model_forge.asset_language.sprite_audit import audit
+
+    text = BASE + "kit armour\n" + VIEWS + "mask red weapon\n"
+    pack = _pack(tmp_path, 'deliver "squire.forge" to "Units/*"\n', squire=text)
+    work, out = tmp_path / "work", tmp_path / "game"
+    assert audit(pack, work, out)["status"] == "mismatch" and not work.exists()
+    packing.build(pack, work, out, blender="blender")
+    assert audit(pack, work, out)["status"] == "matched"
+    mask = next((out / "Units/squire/masks").glob("*.png"))
+    mask.write_bytes(b"old")
+    report = audit(pack, work, out)
+    assert report["status"] == "mismatch" and mask.name in str(report["members"][0]["differences"])
+    assert mask.read_bytes() == b"old"
+    with pytest.raises(ValueError, match="no sprite"):
+        audit(pack, work, out, only=["absent"])
+
+
+def test_audit_refuses_paths_outside_the_pack(tmp_path):
+    from text2model_forge.asset_language.sprite_audit import audit
+
+    pack = _pack(tmp_path, 'deliver "squire.forge" to "../bad"\n', squire=BASE + VIEWS)
+    with pytest.raises(ValueError, match="outside"):
+        audit(pack, tmp_path / "work", tmp_path / "game")
+
+
+def test_delivery_safety(tmp_path, monkeypatch):
+    root = tmp_path / "out"
+    root.mkdir()
+    for name in ("old.png", "old.png.meta", "old.png.notes", "next.png"):
+        (root / name).write_bytes(b"mine")
+    with pytest.raises(ValueError):
+        packing._deliver(root, {"next.png": b"new"}, ["../outside"])
+    assert (root / "next.png").read_bytes() == b"mine"
+    with monkeypatch.context() as m:
+        def refuse(*args):
+            raise OSError("in use")
+
+        m.setattr(Path, "replace", refuse)
+        with pytest.raises(OSError, match="in use"):
+            packing._deliver(root, {"next.png": b"new"}, ["old.png"])
+        assert (root / "next.png").read_bytes() == b"mine"
+        assert len(list(root.iterdir())) == 4
+    packing._deliver(root, {"next.png": b"new"}, ["old.png"])
+    assert sorted(p.name for p in root.iterdir()) == ["next.png", "old.png.notes"]
+
+
+def test_preview_estimate(tmp_path, blender):
+    pack = _pack(tmp_path, 'deliver "squire.forge" to "Units/*"\n', squire=BASE + "kit armour\n" + VIEWS)
+    work, out = tmp_path / "work", tmp_path / "out"
+    estimate = packing.build(pack, work, out, dry_run=True)["estimate"]
+    assert estimate["sheets"]["new"] == 32 and not work.exists() and not blender
+    assert not packing.build(pack, work, out, stop_after="drawings", dry_run=True)["estimate"]["sheets"]["new"]
+    packing.build(pack, work, out, blender="blender")
+    assert packing.build(pack, work, out, dry_run=True)["estimate"]["sheets"]["reuse"] == 32
+    (tmp_path / "squire.forge").write_text(BASE + "kit armour\n" + VIEWS.replace("30 40", "31 40"))
+    changed = packing.build(pack, work, out, dry_run=True)
+    assert changed["estimate"]["sheets"]["unknown"] == 32
+    assert "revision" in str(changed["members"][0]["estimate"])
+
+
+def test_audit_details(tmp_path, blender):
+    from text2model_forge.asset_language.sprite_audit import audit
+
+    pack = _pack(tmp_path, 'deliver "squire.forge" to "Units/*"\n', squire=BASE + "kit armour\n" + VIEWS)
+    work, out = tmp_path / "work", tmp_path / "out"
+    assert audit(pack, work, out)["categories"]["missing_work"] == 1
+    packing.build(pack, work, out, blender="blender")
+    manifest = out / "Units/squire/sprites.json"
+    data = json.loads(manifest.read_text())
+    data["sheets"][0]["loose"] = [78]
+    manifest.write_text(json.dumps(data))
+    result = audit(pack, work, out, contacts=tmp_path / "pages", directions=["northwest", "north"])
+    assert result["categories"] == {"measurements_only": 1}
+    assert [r["direction"] for r in result["members"][0]["contacts"]][:2] == ["northwest", "north"]
+    assert Path(result["pages"][0]).is_file()
+    with pytest.raises(ValueError):
+        audit(pack, work, out, contacts=work / "no")
+    with pytest.raises(FileExistsError):
+        audit(pack, work, out, contacts=tmp_path / "pages")
+    png = manifest.parent / data["sheets"][0]["file"]
+    with Image.open(png) as source:
+        image = source.convert("RGBA")
+    image.save(png, compress_level=0)
+    assert "encoding" in audit(pack, work, out)["categories"]
+    image.putpixel((0, 0), (0, 0, 0, 123))
+    image.save(png)
+    assert "pixels" in audit(pack, work, out)["categories"]
+    png.unlink()
+    assert "missing_delivery" in audit(pack, work, out)["categories"]
+
+
+def test_review_order():
+    from text2model_forge.asset_language.sprite_audit import review
+
+    rows = [{"name": str(i), "grips": [{"slot": "weapon", "surface_m": i / 100, "fist_radius_m": .05, "origin_drift_m": 0}]} for i in range(15)]
+    assert [r["name"] for r in review(rows)] == ["14", "13", "12", "11", "10", "9"]
+
+
+def test_grip_guide():
+    from text2model_forge.asset_language.look_pages import grip_guide
+
+    source = Image.new("RGBA", (80, 100))
+    ImageDraw.Draw(source).rectangle((30, 10, 50, 89), fill="white")
+    shown = grip_guide(source, .25, .1)
+    assert source.getbbox() == (30, 10, 51, 90)
+    assert shown.getpixel((36, 70)) != source.getpixel((36, 70))
+    assert shown.getpixel((40, 70)) == source.getpixel((40, 70))
+
+    narrow = Image.new("RGBA", (4, 100), "white")
+    assert grip_guide(narrow, .25, .1).width >= 14

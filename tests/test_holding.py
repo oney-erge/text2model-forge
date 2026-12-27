@@ -374,3 +374,48 @@ def test_a_loose_strap_does_not_keep_the_arm_from_the_shield():
     inner = holding.inside(both.vertices, both.faces, 0.025)
     assert both.vertices[:, 2].min() < -0.3 and abs(inner[:, 2].min() + 0.025) < 0.01
     assert np.ptp(inner[:, 0]) > 0.7
+
+
+def test_finger_size_changes_binding_without_redrawing_the_body():
+    from text2model_forge.asset_language.program import recipes
+
+    plain = recipes(parse(BODY + AXE + MOVES))
+    fingers = recipes(parse(BODY + AXE + HANDS + MOVES))
+    wide = recipes(parse(BODY + AXE + "hands with fingers wide 0.09\n" + MOVES))
+    assert plain["shape/body"] == fingers["shape/body"] == wide["shape/body"]
+    assert len({jobs["bind/body"] for jobs in (plain, fingers, wide)}) == 3
+
+
+def test_fitting_precedes_finger_measurement_and_release(art, tmp_path):
+    from text2model_forge.asset_language import sprite_audit
+
+    folder = tmp_path / "wide"
+    shutil.copytree(art / "axe", folder)
+    # A straight haft with enough cross sections for the taper and an exactly known radius.
+    outline = [(0, 0), *((0.09, y) for y in np.linspace(0, 1, 201)), (0, 1)]
+    shaft = trimesh.creation.revolve(outline, sections=32)
+    shaft.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, (1, 0, 0)))
+    shaft.export(folder / "weapon" / "mesh.glb")
+    silhouette(shaft, STEEL).save(folder / "weapon" / "front.png")
+    source = BODY + AXE + MOVES + "hands with fingers wide 0.06\nfree_arms body\nfit_grip weapon\nstrike c throw\n"
+    data, report = embody.preview(parse(source), folder)
+    assert report["binding"]["free_arms"]["bridges_removed"] == 0
+    assert report["intervals"][2]["release"]["detach"]
+    fit = report["equipment"][0]["grip_fit"]
+    assert fit["changed"]
+    radius = report["hands"]["things"]["weapon"]["radius_m"]
+    fitted = fit["radius_before_m"] * fit["scale"]
+    # The hand solver estimates area on a grid with six cells per finger.
+    assert radius == pytest.approx(fitted, abs=report["hands"]["finger_m"] / 6)
+    assert sprite_audit.grips(data, report)[0]["surface_m"] == pytest.approx(fitted, abs=0.002)
+
+
+@pytest.mark.parametrize("who, slot", [("knight", "weapon"), ("archer", "bow")])
+def test_grip_audit_uses_the_centre_of_the_generated_hand(request, who, slot):
+    from text2model_forge.asset_language import sprite_audit
+
+    data, report = request.getfixturevalue(who)
+    measured, = sprite_audit.grips(data, report)
+    # The nearest surface of a noncircular section can be closer than its area-equivalent radius.
+    assert 0 < measured["surface_m"] <= report["hands"]["things"][slot]["radius_m"]
+    assert abs(measured["winding"]) == pytest.approx(1.0, abs=0.01)

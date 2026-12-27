@@ -537,9 +537,9 @@ def _from(program: Program, piece: Piece, key: str, out: Path, settings, *, comf
     # unless the base is the body of one figure. Then it has to be asked for as it was the first time.
     group = program.model_copy(update={"called": None, **({"brief": piece.base.figure, "dress": piece.base.dress} if piece.base.figure else {"brief": "figure"})})
     wanted = draw(group, plain, folder, settings, comfy_url=comfy_url, dry_run=True, key=key)
-    if not wanted.get("reused"):
+    if not dry_run and not wanted.get("reused"):
         same = next(filter(None, (_made(out, name, wanted["workflow_sha256"]) for name in (piece.id, f"{piece.id}/base"))), None)
-        if same and not dry_run:
+        if same:
             shutil.copytree(same, folder, dirs_exist_ok=True, ignore=shutil.ignore_patterns("base", "tries", "jobs", "worker", "*.glb", "geometry.json"))
         wanted = draw(group, plain, folder, settings, comfy_url=comfy_url, dry_run=dry_run, key=key)
     return next((p for p in (folder / "raw").glob("*") if p.is_file() and sha256_file(p) == wanted.get("raw_sha256")), None)

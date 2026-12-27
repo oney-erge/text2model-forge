@@ -287,12 +287,16 @@ class _File:
                 channels.append({"sampler": len(samplers), "target": {"node": node, "path": path}})
                 samplers.append({"input": clock, "interpolation": "LINEAR", "output": store(
                     self.doc, self.blob, values.ravel() if path == "weights" else values, {"rotation": "VEC4", "weights": "SCALAR"}.get(path, "VEC3"))})
-            made.append({"name": phase["phase"], "channels": channels, "samplers": samplers})
+            events = {}
+            if "release" in phase:
+                events["release"] = {**phase["release"], "time_s": round(phase["contact_s"] - phase["start_s"], 5)}
+            made.append({"name": phase["phase"], "channels": channels, "samplers": samplers,
+                         **({"extras": events} if events else {})})
             moved = phase["end_z"] - phase["start_z"]
             report.append({"name": phase["phase"], "action": phase["action"], "seconds": round(float(at[-1] - at[0]), 4), "loops": bool(max(poses) < 0.005) and "contact_s" not in phase,
                            **({"speed_m_s": round(speed, 4)} if travel else {"moves_m": round(moved, 4)} if abs(moved) > 1e-4 else {}),
                            **({"contact_s": round(phase["contact_s"] - phase["start_s"], 4)} if "contact_s" in phase and not travel else {}),
-                           **({"strike": phase["strike"]} if phase.get("strike") else {})})
+                           **events, **({"strike": phase["strike"]} if phase.get("strike") else {})})
         self.doc["animations"] = made
         return report
 
@@ -311,12 +315,18 @@ def _made_from(program: Program, data: bytes, report: dict, asked: dict) -> str:
     return hashlib.sha256(b"".join(hashlib.sha256(piece).digest() for piece in (data, facts, *code))).hexdigest()
 
 
-def models(program: Program, data: bytes, report: dict, out: Path, *, blender: Path | None = None, reuse: bool = False) -> dict:
+def models(program: Program, data: bytes, report: dict, out: Path, *, blender: Path | None = None, reuse: bool = False, library=None) -> dict:
     """Write the light models of `data`, which was compiled from `program`, with `model.json` and a picture that compares each level with its source."""
     if program.model is None:
         raise ValueError("add a line such as: model 20000 levels 3 texture 2048")
     settings, manifest = resolve_settings(), out / "model.json"
     made_from = _made_from(program, data, report, settings.get("models"))
+    if library:
+        from ..schemas import AssetStage
+        from .program import key
+
+        action = key(["models", made_from, program.revision])
+        library.fetch(action, out)
     before = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {}
     if reuse and before.get("made_from") == made_from and all((out / name).is_file() for name in files_of(before)):
         return {**before, "reused": True}
@@ -415,6 +425,8 @@ def models(program: Program, data: bytes, report: dict, out: Path, *, blender: P
         shutil.rmtree(out / job["name"])
     (out / "making.json").unlink()
     manifest.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    if library:
+        library.publish(action, out, ["model.json", *files_of(result)], AssetStage.optimization)
     return result
 
 

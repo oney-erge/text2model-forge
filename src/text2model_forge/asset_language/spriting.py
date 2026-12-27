@@ -90,9 +90,12 @@ def plan(program: Program, report: dict) -> list[dict]:
         phase = phases[sheet.phase]
         if sheet.contact is not None and "contact_s" not in phase:
             raise ValueError(f"{sheet.id} asks for a contact frame, but {sheet.phase} strikes nothing")
+        if phase.get("release") and sheet.contact is None:
+            raise ValueError(f"{sheet.id} needs a contact frame for its release")
         # Only what cuts leaves a streak, and only while it swings.
-        swing = {"swing": [phase["start_s"], phase["end_s"]]} if program.trail and phase["action"] == "swing" else {}
+        swing = {"swing": [phase["start_s"], phase["end_s"]]} if program.trail and phase["action"] == "swing" and not phase.get("release") else {}
         out.append({
+            **({"release": phase["release"]} if phase.get("release") else {}),
             **swing, "name": sheet.id, "action": phase["action"], "times": times(phase, sheet), "spans": spans(phase, sheet), "travel": phase["action"] in TRAVEL,
             "start_z": phase["start_z"], "fps": sheet.fps, "loop": sheet.loop, "contact": sheet.contact,
         })
@@ -223,7 +226,7 @@ def _made_from(job: dict, model: bytes, script: Path) -> str:
 
 
 def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender: Path | None = None, only: Sequence[str] = (),
-            art: Path | None = None, reuse: bool = False) -> dict:
+            art: Path | None = None, reuse: bool = False, library=None) -> dict:
     """Render and pack `model`, which was compiled from `program`. `out` must be new or a folder this command made.
 
     `only` names the sheets to render while an action is worked on. The manifest then says that the others are missing.
@@ -253,6 +256,13 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
     }
     made_from = _made_from({**asked, "portrait": program.portrait, "mask_scale": settings.get("sprites.mask_scale"), "limits": [settings.get("sprites.preferred_sheet"), settings.get("sprites.largest_sheet")], "shortest": settings.get("sprites.shortest")}, model, script)
     measures = measured_from(settings)
+    if library and not only:
+        from ..schemas import AssetStage
+        from .packing import _sheet_files
+        from .program import key
+
+        action = key(["sprites", made_from, program.revision, hashlib.sha256(model).hexdigest()])
+        library.fetch(action, out)
     if reuse and not only and manifest.is_file():
         before = json.loads(manifest.read_text(encoding="utf-8"))
         files = [before.get("portrait"), *(name for sheet in before["sheets"] for name in (sheet["file"], sheet.get("mask")))]
@@ -310,6 +320,7 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
             "sheet": entry["name"], "direction": turn, "file": name, "frames": len(frames), "fps": entry["fps"], "loop": entry["loop"],
             "seconds": seconds(len(frames), entry["fps"], entry["contact"], seen.get("lasts", {}).get(entry["name"]), settings.get("sprites.shortest")),
             **({"contact": entry["contact"]} if entry["contact"] is not None else {}), **({"pixels_per_metre": camera.pixels, "elevation": camera.elevation} if entry["name"] in own else {}),
+            **({"release": entry["release"]} if "release" in entry else {}),
             **facts, "cells": [dict(zip(CELL, cell)) for cell in facts["cells"]], **{key: seen[key][entry["name"]][turn] for key in ("launch_m", "tip_m") if entry["name"] in seen.get(key, {})},
             **({"seen": covered} if covered else {}),
         }
@@ -340,6 +351,8 @@ def sprites(program: Program, model: bytes, report: dict, out: Path, *, blender:
         "faults": [*_unheld(report), *faults(sheets, settings)], "sheets": sheets,
     }
     manifest.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    if library and not only:
+        library.publish(action, out, ["sprites.json", "model.glb", "model.json", *_sheet_files(result)], AssetStage.optimization)
     # The sheets hold every finished frame. The raw ones take hundreds of megabytes for one fighter.
     shutil.rmtree(out / "frames")
     look = {"look": str(_look(out, sheets))} if only else {}

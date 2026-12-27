@@ -163,8 +163,11 @@ def found(sheets: Sequence[dict], settings) -> list[tuple[str, dict, int]]:
     for sheet in sheets:
         said = []  # a sentence, the frame it is about and how bad that is
         for part in sheet.get("seen", ()):
-            gone = [i for i, share in enumerate(part["share"]) if share < hidden]
-            if len(gone) == len(part["share"]):
+            release = sheet.get("release", {})
+            held = release.get("detach") and release["part"] == part["part"]
+            expected = part["share"][:sheet["contact"]] if held else part["share"]
+            gone = [i for i, share in enumerate(expected) if share < hidden]
+            if len(gone) == len(expected):
                 said.append((f"the {part['part']} is never seen", 0, 0.0))
             elif gone:
                 # One frame can be most of an action: the pose after a blow is held, and it is one picture now.

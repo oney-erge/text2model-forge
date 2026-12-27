@@ -12,7 +12,6 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 import numpy as np
-from scipy.spatial.transform import Rotation
 
 from ..articulation.capsules import segment_distance
 from ..articulation.physics import push_out
@@ -359,6 +358,8 @@ def hang(scene, drape: Drape, bind):
 
 def _worlds(scene, poses, wanted):
     """Where joints are at every moment of a clip: {name: (turns, places)}."""
+    from scipy.spatial.transform import Rotation
+
     found = {}
     parents = {child: i for i, node in enumerate(scene.doc["nodes"]) for child in node.get("children", ())}
     names = {i: name for name, i in scene.ids.items()}
@@ -438,6 +439,8 @@ def _joined(played, count, over):
 
 def swing(scene, drape: Drape, joints, bind, poses, intervals, clock, loops):
     """Add the turns of the cloth to every pose of a clip."""
+    from scipy.spatial.transform import Rotation
+
     world = _worlds(scene, poses, CARRY)
     lying, lain = _lying(world, drape.rules), _lain(drape, bind, world)
     clock = np.asarray(clock)

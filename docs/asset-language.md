@@ -617,15 +617,69 @@ python -m text2model_forge program build examples/asset-language/pack/skirmish.p
 - `facts "PLACE"` and `portrait "PLACE"` send `still.json` and `portrait.png` somewhere else than the rest, for example into the folder a game loads at run time. A still under a picture's name leaves its `still.json` behind unless `facts` says where it goes.
 - `reader unity to "PLACE"` brings the forge's reader for that engine into the game and replaces it when it changes, so the reader in a game is always the one that knows the files beside it. See [Read it in Unity](#read-it-in-unity).
 - Places start at `--out` and cannot leave it. `--dry-run` says what every program delivers and where, without making anything.
+- `estimate` counts local drawing requests, sculpted parts and directional sheets through the requested stop. Each member lists reasons for cache misses. `new` counts local misses before sharing work between programs. `reuse` counts hits on the current inputs. `unknown` covers dependencies and sheets that need a second cache check after compilation. A cut, a shared base, another view or a retry can change the actual job count.
+- A drawing page lists the applicable `must` lines. For an upright weapon held by a sculpted figure, cyan marks the requested grip height and gold brackets estimate the fist width. Only the review copy has marks. `program sculpt --review` can redraw a rejected image. The drawing checkpoint alone never invokes that reviewer.
 - Every program is asked before the first one is drawn. If a kit refuses some of them, the build stops there and gives the reason for each.
 - A single program can be built the same way: `program build squire.forge --work W --out DIR`.
 - Several programs are drawn and modelled together: all drawings, then all models, then all sides, so that each model loads once for all of them. `--stop-after drawings` ends after the drawings and shows them, `--stop-after models` ends after the sides. A later build finds what is there, renders it and delivers it, and may already do so while the graphics card works on the next programs. Repeat `--only` for the programs that belong to one round. One that fails is named under `failed` and holds up no other.
 
-`--work` keeps the drawings, the models and the sheets. A part whose words, seed and settings are the same is not drawn again. A program whose words, drawings, settings and forge are those of the last build is not modelled again, and sheets are not rendered again while the program, its model and the code that renders and packs them are the same. Code that only measures them does not count. A finished file that would be the same as the one in the game is not written, so the engine does not import it again. A file that an earlier build delivered and this one does not is taken away, with the files an engine keeps beside it under the same name, such as `sword.png.meta`. Nothing else in the game's folders is touched.
+`--work` keeps the drawings, the models and the sheets. A part whose words, seed and settings are the same is not drawn again. A program whose words, drawings, settings and forge are those of the last build is not modelled again, and sheets are not rendered again while the program, its model and the code that renders and packs them are the same. Code that only measures them does not count. A finished file that would be the same as the one in the game is not written, so the engine does not import it again. The build replaces each changed file individually. It removes obsolete recorded files and their exact `.meta` companions after writing replacements for that member. Other suffixes such as `.notes` are preserved.
+
+Compare the saved work with a delivery without running a worker.
+
+```powershell
+python -m text2model_forge program audit-sprites examples/asset-language/pack/skirmish.pack --work "$work/skirmish" --out "$game/Assets/Art" --only squire --contacts "$work/contact-review" --direction south --direction southeast --body-pixels 76
+```
+
+The exit code is 1 for a mismatch. `categories` counts affected members and can overlap. `pixels` means the decoded images differ. `encoding` means only the file bytes differ. `measurements_only` allows an accompanying build fingerprint change when the images and layout agree. `--grips` adds the six largest excursions beyond the estimated fist radius to `review`. Inspect those poses before changing the drawing or attachment.
+
+The optional `--contacts` folder must be new and outside the work and delivery folders. It shows saved work before, at and after each contact in the requested direction order. The center panel is highlighted. The default nominal body height is 76 pixels. A sheet without a known body height stays at native scale. Visibility is a sampled fraction. A low fraction can also mean the body obscures the prop.
 
 `pack.json` in the work folder lists every program with its revision, what it delivered, the models that drew and shaped it and their licences, and for a figure the `faults` that were measured on its sheets. Its status is always `needs_review`: a build never clears a licence or approves a picture. It remembers where it delivered as the way from the work folder, so a work folder and its game can be copied to another computer together and built further there; for any other place a work folder is refused. With three or more figures in the pack the build also runs `program compare` on them and names the ones that do not belong under `outside`.
 
 The manifests carry no names of an engine and no units but pixels and metres. What a unit or a button is in a game stays in the game.
+
+### Production profiles and revision history
+
+`program build --production PROFILE.json` resolves the [version 1 profile](../examples/asset-language/pack/production.json) into the same programs before validation, estimation and delivery. The profile is optional. Start with three separate directories. Each machine needs its own work and output directories. Only the cache may be shared.
+
+```powershell
+$pack = "examples/asset-language/pack/skirmish.pack"
+$profile = "examples/asset-language/pack/production.json"
+python -m text2model_forge program build $pack --production $profile --work W --out Review --cache Shared --dry-run
+python -m text2model_forge program build $pack --production $profile --work W --out Review --cache Shared --only squire
+python -m text2model_forge program audit-sprites $pack --production $profile --work W --out Review --only squire --grips
+python -m text2model_forge program history squire --work W
+python -m text2model_forge program restore REVISION_DIGEST --work W --out Earlier
+```
+
+Use the digest from `history`. Restore verifies the bytes and writes a fresh review folder. It leaves the selected revision and delivery unchanged. The namespace and member name identify the asset in this work folder. A saved revision covers its resolved program, recorded provenance and exact delivered files. A scene revision covers the composition, reference digests and final PNG. Keep the source files and masks under version control for later edits.
+
+- `production.assets` in the report lists changed inputs and matching cache entries. The estimate counts local work before any shared cache lookup restores files. After delivery, `differences` lists changed files and the changed pixel bounds for equal-sized PNGs. All saved results need review.
+- With no `--cache`, work history also stores intermediate results. A trusted shared directory can reuse drawings, geometry, compiled clips, sheets, models and edit results. Use matching code, settings and model installations. A cache verifies hashes but cannot authenticate its writers. Keep it private. A miss can invoke a worker. Plan with `--dry-run` first.
+- `--only` accepts members and scenes. Selecting a member includes scenes that use it. Selecting a scene includes its source members. A scene using only external images can be composed without rebuilding any member. The builder records progress after each completed delivery. Continue using the same profile with this work directory.
+
+#### Targets and motion
+
+A target names default `directions`, optional `pixels_per_metre`, per-sheet direction lists in `views` and mandatory lists in `required`. A dedicated camera stays intact unless named in `views`. Missing required directions fail before generation. A `visibility` threshold from 0 to 1 adds review notes for measured parts at contact, or on the last held frame before a throw.
+
+An asset can set `target`, `style`, `free_arms`, `fit_grips` and `strikes`. The following example assumes a sculpted biped with a held weapon and a swing phase called `cast`.
+
+```json
+{"free_arms": true, "fit_grips": ["weapon"], "strikes": {"cast": "throw"}}
+```
+
+The same fitting and motion choices work in a program as `free_arms body`, `fit_grip weapon` and `strike cast throw`. Use `free_arms` for a body without a drape. Inspect the shoulder, cuff and torso at full reach even if the binding now succeeds. Fitting requires a shaft through the fist with room on both sides. Check the taper, texture and grip after fitting a weapon or offhand.
+
+Both `throw` and `sling` require a weapon and a contact frame on each associated sheet. A throw hides the weapon from contact onward and launches from the grip. A sling keeps the launcher and launches from its tip. Sprites expose `release` and `launch_m`. The game supplies the projectile. For 3D playback read `release` from the model clip or GLB animation extras. At clip-relative `time_s`, launch from `origin` and hide the part if `detach` is true. Restore its visibility when replaying.
+
+#### Illustration references
+
+Define `identities` once per profile. Use `{"asset":"squire"}` for a program that delivers a portrait, `{"asset":"things","part":"shield"}` for a front drawing, or `{"image":"refs/guard.png"}` for a local reference. An optional `sha256` pins the bytes. Optional `traits` describe the subject for edits. Record the source in `licence`. A shared style supplies a background colour and optional words. Applying a style with words to a member replaces its program style.
+
+Give each scene a PNG destination outside member and reader folders, a pixel size, and a cast in drawing order. Each box gives left, top, right and bottom as fractions of the canvas. Figures keep their proportions and align to the bottom. Set `mirror` to flip a figure. An optional background identity fills the canvas. Plain composition uses the original references locally.
+
+For a local ComfyUI edit add `"edits": [{"instruction":"Add snow to the boots","mask":"masks/boots.png","seed":12}]` to a scene. Paths are relative to the profile. Each edit passes the current composition through the Studio Qwen Image Edit 2511 workflow. A grayscale mask of the same dimensions limits the final change. White accepts the result, black preserves the original and gray blends them. Review the edited area for identity changes. A changed pin or an externally modified scene file stops the build.
 
 ### Read it in Unity
 

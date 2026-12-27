@@ -28,6 +28,7 @@ LEAN = np.radians(15)  # a shaft lies across the palm with its upper end that fa
 WRIST = np.array([0.0, -0.9, 0.0])  # below the middle of the shaft, so the forearm points at it
 PALM = 0.52  # half as thick as a palm
 BREADTH = 4.7  # of a fist, across its fingers and the thumb beside them
+MAX_GRIP_RADIUS = 1.7  # in finger breadths
 CELL = 0.13  # of the grid a hand is built on
 # Knuckles, the lengths of the three bones of a finger and its half thickness, from the index finger to the little one.
 KNUCKLE = np.array([(0.02, 1.48, 3.85), (-0.12, 0.5, 4.08), (-0.08, -0.5, 3.9), (0.08, -1.43, 3.5)])
@@ -390,7 +391,7 @@ def grasp(vertices, faces, pitch: float, at: float = 0.0, slide: float = 1.6) ->
     held = radius < max(1.7 * usual, 1.2 * pitch)
     up, down = heights[(heights > place) & ~held], heights[(heights < place) & ~held]
     ends = (float(place - (down.max() if len(down) else heights[0])), float((up.min() if len(up) else heights[-1]) - place))
-    return Grip(point, along, ahead / np.linalg.norm(ahead), single, float(np.clip(np.median(radius[within]), 0.28 * pitch, 1.7 * pitch)), ends)
+    return Grip(point, along, ahead / np.linalg.norm(ahead), single, float(np.clip(np.median(radius[within]), 0.28 * pitch, MAX_GRIP_RADIUS * pitch)), ends)
 
 
 # The hands on the body
