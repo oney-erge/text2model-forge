@@ -273,7 +273,8 @@ def sides(drape: Drape, joints, points, triangles, taken, arms):
     the waist belongs to a foot, a hand or the trunk, so a scrap of the hem goes with the hem. A piece of its own in the drawing stays."""
     mine, whole = taken[triangles].sum(axis=1) >= 2, _pieces(triangles, len(points))[triangles[:, 0]]
     top = share(drape, points)[1][triangles].min(axis=1)
-    body = (top < 0) | (points[triangles, 1].min(axis=1) < 0.09 * joints.height) | (arms[triangles].max(axis=1) > 0.5)
+    # A long gown nearly touches the ground, so only what stands on it is a foot.
+    body = (top < 0) | (points[triangles, 1].min(axis=1) < 0.04 * joints.height) | (arms[triangles].max(axis=1) > 0.5)
     for cloth in (True, False):
         which = np.flatnonzero(mine == cloth)
         name = _pieces(triangles[which], len(points))[triangles[which, 0]]
