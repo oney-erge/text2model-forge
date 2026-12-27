@@ -208,6 +208,8 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 
 - **Seen:** fists went through the shield on wide bodies, and it floated on thin ones.
 - **Done:** the compiler measures the forearm and fist and moves the shield out until its inner side is clear.
+- **Still open:** seen from the side a shield stands up to a hand's breadth before the fist. It leans against the forearm at one fixed slope and hangs at one fixed place (`MOUNT` and `_equip`), so it touches the arm at one point and leaves it everywhere else.
+- **Measured:** a round shield as deep as a bowl touches the fist with its rim and could sit 12 centimetres closer if the fist were behind its middle. For three shields that are nearly flat, moving them along their face gains 1 centimetre at most. There the slope has to follow the arm.
 
 ## Sets and pictures
 
@@ -551,6 +553,7 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Cause:** where a hand is grown together with the clothes, the volume solver cannot tell the arm from the trunk, and the whole figure gets the coarser binding `volume-taper`. That was only a line in the report (`arms_not_separated`).
 - **Done:** with a `drape` line the arms are followed from the wrist up to the armpit, slice by slice, and cut free. All four figures that were tried went from the coarser to the finer binding or kept the finer one.
 - **Still open:** figures without long clothes, such as one in a short coat, keep the coarser binding. The same cut could free their arms too, but it changes finished figures, so it needs a line or a new version of the binding.
+- **Still open:** a wide sleeve that is grown together with the coat from the elbow to the hip is not seen as a part of the arm, and the lid that closes the cut joins the two again. When the arm rises, a bright board stands out at the elbow. A trial with a lid for each side and the sleeve counted to the arm took the stretched triangles of one figure from 489 to 8, but a block was left at the elbow. A drawing with the arms clear of the coat avoids it.
 
 ### G73. A weapon was set into a lump and nothing said which way round
 
@@ -583,6 +586,21 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** `drape body strips` for what hangs between the legs only, and `without drape` for a body that wears nothing of the kind and gets the line from another program. Code: `cloth` in `drape.py`. Test: `test_strips_leave_the_legs_their_skin`.
 - **Tried:** telling the two apart from the surface alone, by how closed the ring around each leg is and how wide. A coat that lies on the thigh gives the same numbers as a bare thigh, so the program has to say it.
 - **Still open:** an arm as thin as a bone in front of a cape can come off at the elbow when it is cut free from the cape. The list of faults names it, `without drape` avoids it.
+- **Done:** where an arm lies on the body, the other one says how wide it is, and an elbow behind the line is followed. Tests:
+  `test_a_sleeve_that_lies_on_the_body_is_marked_as_the_other_one`, `test_an_elbow_behind_the_line_of_the_arm_is_the_arm`,
+  `test_a_strip_of_a_cloak_that_is_grown_to_an_arm_is_not_the_arm`.
+- **Still open:** the elbow is followed only while nothing hangs close behind it. A cloak that touches the upper arm all the way, and a thick
+  arm with a plank on the back, keep a part of the back of the arm on the body. `without drape` avoids it.
+- **Still open:** wings beside the shoulders. The joint of the shoulder was found in the wing of one figure, and the cut took both arms off.
+  The list of faults names it, `without drape` avoids it.
+
+### G76. A flail is one stiff piece
+
+**Status: Open.**
+
+- **Seen:** eight drawings of a flail were good. Built as a weapon, the chain and the ball stand beside the haft in every frame, also in the middle of a blow.
+- **Cause:** a held thing is one rigid part. Joints that swing exist for cloth only ([G75](#g75-the-cloth-took-the-skin-of-bare-legs-along)), and they hang from the waist.
+- **Suggested:** a part that hangs from a point of a weapon by a chain of its own length, moved by the same rules as the cloth in `drape.py` and recorded as joint turns.
 
 ## Running it
 

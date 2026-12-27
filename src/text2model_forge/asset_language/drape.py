@@ -91,7 +91,7 @@ def limbs(vertices, faces, joints):
     top, end = np.array(joints.shoulder), np.array(joints.wrist)
     way = (end - top) / (end[1] - top[1])
     xs, ys, zs = (origin[k] + (np.arange(solid.shape[k]) + 0.5) * size for k in range(3))
-    owner, free = np.zeros(solid.shape, np.uint8), []
+    owner, clear, free, seen = np.zeros(solid.shape, np.uint8), np.zeros(solid.shape, bool), [], []
     for mark, (_, s) in enumerate(SIDES, 1):
         alone = {}
         for j in np.flatnonzero((ys < top[1]) & (ys > end[1] - 0.12 * height)):
@@ -103,31 +103,51 @@ def limbs(vertices, faces, joints):
                 off = np.hypot(xs[i].mean() - s * x, zs[k].mean() - z)
                 # What reaches to the middle is the body, with or without the arm.
                 if len(i) > 5 and (s * xs[i]).min() > 0.35 * x and off < 0.09 * height and (best is None or off < best[0]):
-                    best = off, piece, xs[i].mean(), zs[k].mean(), np.hypot(xs[i] - xs[i].mean(), zs[k] - zs[k].mean()).max()
+                    best = off, piece, xs[i].mean(), zs[k].mean(), np.hypot(xs[i] - xs[i].mean(), zs[k] - zs[k].mean()).max(), z - zs[k].min()
             if best:
                 alone[j] = best[2:], pieces == best[1]
-        # A tuft of fur or the point of a pauldron is not an arm.
+        # A tuft of fur or the point of a pauldron is not an arm. What is far wider than one, and that behind it, has the edge of a cloak with it.
         usual = np.median([at[2] for at, _ in alone.values()]) if alone else 0
-        alone = {j: found for j, found in alone.items() if found[0][2] > 0.5 * usual}
+        alone = {j: (at[:3], piece) for j, (at, piece) in alone.items() if at[2] > 0.5 * usual and min(at[2:]) < 2.5 * usual}
         for j, (_, piece) in alone.items():
-            owner[:, j][piece] = mark
-        alone = {j: at for j, (at, _) in alone.items()}
+            owner[:, j][piece], clear[:, j][piece] = mark, True
+        seen.append({j: at for j, (at, _) in alone.items()})
+    for mark, (_, s) in enumerate(SIDES, 1):
+        alone, other = seen[mark - 1], seen[2 - mark]
         if not alone:
             free.append(-np.inf)
             continue
-        known = np.array(sorted(alone))
-        wide = float(np.median([alone[k][2] for k in known[-6:]]))
+        # Where only the other arm lies clear, this one is as wide and as far forward as that.
+        at_level = {**{j: (-x, z, reach) for j, (x, z, reach) in other.items() if j > min(alone)}, **alone}
+        known = np.array(sorted(at_level))
+        wide = float(np.median([at_level[k][2] for k in known[-6:]]))
         free.append(float(max(ys[known[-1]], top[1] - 1.4 * wide)))
         # The arm goes on to its joint in the shoulder.
-        levels, line = [*known, (top[1] - origin[1]) / size], [*(alone[k] for k in known), (s * top[0], top[2], wide)]
+        levels, line = [*known, (top[1] - origin[1]) / size], [*(at_level[k] for k in known), (s * top[0], top[2], wide)]
+        middle = line[0][1]
         for j in range(max(known[0] - round(0.03 * height / size), 0), int((free[-1] - origin[1]) / size) + 1):
             x, z, reach = (np.interp(j, levels, [at[m] for at in line]) for m in range(3))
             # Outside of its axis there is nothing but the arm and its sleeve, however wide they are.
-            out, deep = s * (x - xs)[:, None], np.abs(zs - z)[None]
+            out, deep = s * (x - xs)[:, None], np.abs(zs - z)
+            # An elbow bends behind the line: the arm is followed to where it is. What is deeper than an arm has the cloak behind it.
+            parts, _ = label((out < 0) & solid[:, j])
+            at = [zs[np.nonzero(parts == part)[1]] for part in np.unique(parts[:, np.abs(zs - middle) < reach]) if part]
+            if j not in at_level and at and np.ptp(at := min(at, key=lambda k: abs(k.mean() - middle))) < 2.2 * reach:
+                z = at.mean()
+            middle, deep = z, np.minimum(deep, np.abs(zs - z))[None]
             near = np.where(out > 0, (np.hypot(out, deep) < reach) & (j not in alone), deep < 1.5 * reach)
             owner[:, j][near & solid[:, j]] = mark
     cells = np.clip(np.floor((vertices - origin) / size).astype(int), 0, np.array(solid.shape) - 1)
-    owner = owner[tuple(cells.T)]
+    owner, clear = owner[tuple(cells.T)], clear[tuple(cells.T)]
+    # A small spot of the body that nothing joins to the arm but the room between them is not the arm: the edge of a cloak behind it.
+    of = owner[faces]
+    whole = of.min(axis=1) == of.max(axis=1)
+    piece, bounds = _pieces(faces[whole], len(vertices)), np.unique(faces[~whole])
+    many = np.bincount(piece)
+    arm, on = clear & (owner > 0), np.isin(piece, piece[bounds])
+    for mark in np.unique(owner[owner > 0]):
+        arm |= (owner == mark) & (many[piece] > many[piece[owner == mark]].max() / 4)
+    owner[on & ~np.isin(piece, piece[arm])] = 0
     # What the cut would leave without any hold but the arm is a part of the arm: a thumb, or the tip of a wing.
     glued = bridges(vertices, faces, owner, free, height)
     piece, kept = _pieces(faces[~glued], len(vertices)), faces[~glued]
