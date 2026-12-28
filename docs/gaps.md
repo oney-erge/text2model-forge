@@ -650,7 +650,20 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
   | The body to each side of the middle | 0 | 2.6 to 5.1 cm on the march, 1.3 to 2.5 in a run |
 
   On the sculpted swordsman the wrist of the weapon hand is where it is standing through the whole march. The 18 clips of the kit's bodies without the line come out byte for byte as before.
-- **Still open:** a wrist that is bent while the figure stands stays bent: the kit's fist holds a haft at 70 degrees to the forearm and a hand with fingers at 105, so every held weapon asks 30 degrees of the wrist at rest. The second hand on a pole is turned as far as a wrist goes. No measure says yet how far a wrist is bent in each movement of a figure, so a game finds this by eye.
+- **Still open:** the second hand on a pole is turned as far as a wrist goes. A wrist that is bent while the figure stands stays bent on the walk as well. That is G81.
+
+### G81. A wrist was as far bent as it goes while the figure only stands, and a hold jumped where a game cuts
+
+**Status: Closed behind `hands with fingers easy`. Checked on a body made of capsules and on three sculpted fighters, not yet on a whole game.**
+
+- **Seen:** the owner of a game found the hands of standing and walking figures buckled at the wrist. Measured on a sculpted swordsman: bent 31 degrees to the thumb while he stands, which is more than a hand does, and the same in every movement that begins from standing.
+- **Cause, the wrist:** the kit holds a haft at 70 degrees to the forearm and a hand with fingers at 105. `_raised` in `holding.py` lets the fist go up its shaft until the wrist can hold the weapon at all, with 5 degrees to spare, and by five finger's breadths at most. So a wrist rests at the end of what it can do.
+- **Cause, the jump:** the hold is found over the whole clip, and what is fast is smoothed over time: how calm a moment is, how the hand turns about the shaft, where the elbow goes. So the hold at the first moment of a blow depends on the moments after it, and the hold at the last moment of a walk on the blow that follows it in the program. A game plays each movement by itself. Measured on the same swordsman: the fist is 4 to 6 cm from where it rests at the first moment of his blows.
+- **Done:** `easy` on the hands line. The fist goes on until the wrist rests within `ease` of `[hold]`, by ten finger's breadths at most (`EASE`). And `solve` takes the figure to stand still for half a second where each movement begins and where the clip ends (`STILL`), solves that longer clip and gives back the moments that were asked for. So each movement is solved as it is played. Without the word nothing changes. Test: `test_told_so_a_wrist_is_at_ease_and_every_movement_begins_in_the_hold_the_figure_rests_in`.
+- **Checked:** on the sculpted swordsman the wrist rests at 12 degrees to the thumb in place of 31, and it is there at the first and the last moment of every movement, where the fist is now no further than the figure breathes. His blows keep their line.
+- **Tried and left out:** the fist held where it rests whenever the hand is near that place. It halved the jump and did not end it, because the smoothing of the hand's turn still reached over the cut.
+- **The second hand on a pole** was bent 40 degrees to the back of the hand and turned 71 of the 82 degrees a wrist goes, on a figure that only stands. A hand that helps closed on a haft one way round only, with its thumb to the end the first hand's thumb points to. With `easy` it is tried both ways round, and the way that asks less of its wrist is kept for the whole clip. On a sculpted pikeman the bend at rest falls from 40 to 3 degrees and the turn from 71 to 54; on a figure whose second hand was at ease already nothing changes. The report says `second_hand_turned_round`.
+- **Still open:** a wrist is still bent as far as it goes in a blow, which is right, and the skin shows a kink there, because a turn of the forearm is not spread along it.
 
 ## Running it
 

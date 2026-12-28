@@ -926,12 +926,14 @@ def _held(scene, program, build, pitch, props, grips, kinds, parts, trunk, repor
         guard = holding.spread(v, coat.source[coat.faces], 1.5 * pitch)
     blades = {side: slot for side, slot in slots.items() if slot in ("weapon", "offhand")}
     firm = {side: holding.drawn(grips[slot]) for side, slot in blades.items()} if program.hands.firm else None
-    task = holding.Task(slots, offsets, build.palm, pitch, {side: grips[slot].single for side, slot in blades.items()}, grips["weapon"].ends if "weapon" in grips else (0.0, 0.0), shelf * build.gear, build.gear, trunk, firm, guard)
-    limits = resolve_settings().get("hold")
+    limits = dict(resolve_settings().get("hold"))
+    ease = tuple(limits.pop("ease"))
+    task = holding.Task(slots, offsets, build.palm, pitch, {side: grips[slot].single for side, slot in blades.items()}, grips["weapon"].ends if "weapon" in grips else (0.0, 0.0), shelf * build.gear, build.gear, trunk, firm, guard,
+                        ease if program.hands.easy else None)
 
     def follow(poses, intervals, clock):
         blows = [(i["start_s"], i["contact_s"], i["end_s"]) for i in intervals if "strike" in i]
-        poses = holding.solve(scene, task, holding.Limits(**limits), poses, np.array(clock), blows, report)
+        poses = holding.solve(scene, task, holding.Limits(**limits), poses, np.array(clock), blows, report, [i["start_s"] for i in intervals])
         return after(poses, intervals, clock) if after else poses
 
     return seats, follow

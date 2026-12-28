@@ -458,6 +458,13 @@ class Hands(StrictModel):
     wide: Annotated[StrictFloat, Field(ge=0.04, le=0.14, allow_inf_nan=False)] | None = Field(
         None, description="How wide a fist is across its four fingers, as a fraction of the height. Measured on the body if omitted")
     firm: StrictBool = Field(False, description="What is held does not turn in the fist: it lies as the motion turns it. Its edge goes ahead in a blow if omitted")
+    easy: StrictBool = Field(False, description="A wrist is at ease while the figure stands or walks: the fist goes along its shaft until the wrist is bent no further "
+                             "than a resting hand's, and every movement begins and ends in that hold. As far as a wrist goes if omitted")
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        # A program that does not say `easy` is the program it was before the word came.
+        return {name: value for name, value in handler(self).items() if name != "easy" or value}
 
 
 class Attack(StrictModel):
