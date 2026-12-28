@@ -407,11 +407,12 @@ def _motion(scene, program, build=PLATE, settle=lambda pose: pose, follow=None):
     if program.temper:
         build = replace(build, lean=build.lean + 0.34 * program.temper.crouch, sway=build.sway + 0.04 * max(program.temper.weight, 0))
     # The solver is only needed for the combat actions and for bodies with a posture of their own.
-    fighting = build != PLATE or program.temper or program.stance or "bow" in scene.ids or any(p.action in COMBAT for p in program.phases)
+    fighting = build != PLATE or program.temper or program.stance or program.carriage or "bow" in scene.ids or any(p.action in COMBAT for p in program.phases)
     actor = None
     if fighting:
         actor = combat.Actor(scene, build, _pose("wait", 0, 0, 0, 0, cloth, build), program.temper)
         actor.shapes = {p.id: p.shape for p in program.parts}
+        actor.carriage = program.carriage
         actor.learn(program.attacks)
         if program.stance:
             actor.carry(program.stance)

@@ -520,6 +520,7 @@ class Actor:
         self.held = {"right": "weapon" if "weapon" in self.ids else None}
         self.held["left"] = next((n for n in ("bow", "offhand") if n in self.ids), None)
         self.stance = None
+        self.carriage = None
         self.scores, self.contact, self.strikes, self.both, self.free = SCORES, CONTACT, STRIKES, TWO_HANDED, ONE_HANDED
         self.neutral = {}
         for side, _ in SIDES:
@@ -621,6 +622,19 @@ class Actor:
         for joint, m in turns.items():
             pose[joint + side, "rotation"] = slerp(np.array(self.rest[joint + side, "rotation"], float), quaternion(m), blend)
 
+
+    def swing(self, pose, side, turned, bend):
+        """The arm as it rests, `turned` at the shoulder in the frame of the trunk and with its elbow `bend` further closed. The
+        wrist stays as it is."""
+        turn = self.arms[side][1]
+        upper, fore = (matrix(self.rest[joint + side, "rotation"]) for joint in ("arm_", "forearm_"))
+        pose["arm_" + side, "rotation"] = quaternion(turn.T @ turned @ turn @ upper)
+        # An elbow closes about its own axis, the way that brings the hand to the shoulder.
+        closes = _r(bend, 0)
+        if (fore @ closes @ (0, -1, 0))[1] < (fore @ closes.T @ (0, -1, 0))[1]:
+            closes = closes.T
+        pose["forearm_" + side, "rotation"] = quaternion(fore @ closes)
+        pose["hand_" + side, "rotation"] = np.array(self.rest["hand_" + side, "rotation"], float)
 
     def both_hands(self, right, frame, spread=None):
         """Put the left hand on the weapon too, bringing the weapon in until that arm reaches it."""
@@ -951,6 +965,38 @@ STRIDES = {
 }
 
 
+@dataclass(frozen=True)
+class Carriage:
+    """What a body does over its steps when it walks out of the way it stands. Lengths are in legs, angles in radians and
+    times in cycles. A real walker goes over the foot that stands, lets the hip of the other leg drop, rolls each foot from
+    its heel to its ball, and has a hand furthest back when its own foot lands. What a hand holds stays in the hold it
+    rests in, so no wrist has to follow a place that was chosen for the march."""
+
+    sink: float  # how far the hips stay under their standing height
+    shift: float  # how far the body goes over the foot that stands, as a share of the way to it
+    list: float  # how far the hips roll against the chest, toward the leg that swings
+    sole: tuple[float, float]  # the ball of a foot ahead of its ankle and the heel behind it
+    after: float  # how long after its own foot lands a hand is furthest back, and its shoulder with it
+    carried: float  # how far an arm swings back and forth from the shoulder when its hand has something in it
+    borne: float  # how far an arm with a shield does
+    loose: tuple[float, float]  # how far an empty arm does, and how far its elbow closes in front
+
+
+NATURAL = {
+    # Who runs holds his weapon still.
+    "run": Carriage(0.10, 0.12, 0.08, (0.36, 0.12), 0.05, 0.10, 0.03, (0.60, 0.70)),
+    # The standing knee is nearly straight, and an empty hand goes as far as those of people who were recorded walking.
+    "march": Carriage(0.06, 0.25, 0.12, (0.36, 0.12), 0.05, 0.13, 0.04, (0.36, 0.30)),
+}
+
+
+def _tipped(ankle, sole, angle):
+    """How far an ankle rises and goes forward when its foot tips and stays on the ground: about its ball when the heel
+    comes up, about its heel when the toes do."""
+    far = sole[0] if angle > 0 else -sole[1]
+    return abs(far) * sin(abs(angle)) - ankle * (1 - cos(angle)), far * (1 - cos(angle)) + ankle * sin(angle)
+
+
 def gait(actor, name) -> Stride:
     """The stride of this figure. A heavy one falls deeper into each step, rolls more and lifts its feet less."""
     g, weight, fury = STRIDES[name], actor.temper.weight, actor.temper.fury
@@ -964,6 +1010,7 @@ def _stride(actor, name, u, start, cycles):
     so they hold still on the ground once it is up to speed. The first and last half cycles blend from and to standing.
     """
     b, leg, g = actor.build, actor.build.leg, gait(actor, name)
+    natural = NATURAL[name] if actor.carriage else None
     out = {}
     phase = u * cycles
     ramp = _smooth(min(phase, cycles - phase) / 0.5)
@@ -971,12 +1018,23 @@ def _stride(actor, name, u, start, cycles):
     body_z = start + travel(actor, u, cycles, name)
     bounce = g.bounce * leg * ramp * cos(4 * pi * (phase - duty / 2 - 0.25))
     lean = b.lean + ramp * g.lean
-    turn = ramp * g.turn * sin(2 * pi * (phase - duty / 2) + pi / 2)
-    tilt = ramp * (0.6 * b.sway + g.roll) * sin(2 * pi * phase)
-    frame = body_frame(turn, lean, tilt)
-    # The hips swing with the leading leg, against the shoulders.
-    hips = _waist(actor, out, frame, body_frame(-0.7 * turn, 0.45 * lean, tilt))
-    body = np.array([0, b.hip - actor.low - actor.slouch * (1 - ramp) - g.sink * leg * ramp + bounce, body_z])
+    half = actor.at["thigh_left"][0]
+    if natural:
+        over = ramp * cos(2 * pi * (phase - duty / 2))  # 1 when the right foot carries the body, -1 when the left one does
+        # A shoulder is furthest back with its hand, and leans over the leg that stands.
+        turn = -ramp * g.turn * cos(2 * pi * (phase - natural.after))
+        tilt = (0.6 * b.sway + g.roll) * over
+        frame = body_frame(turn, lean, tilt)
+        hips = _waist(actor, out, frame, body_frame(-0.7 * turn, 0.45 * lean, tilt - natural.list * over))
+        sink = natural.sink + g.sink - STRIDES[name].sink
+        body = np.array([-natural.shift * half * over, b.hip - actor.low - actor.slouch * (1 - ramp) - sink * leg * ramp + bounce, body_z])
+    else:
+        turn = ramp * g.turn * sin(2 * pi * (phase - duty / 2) + pi / 2)
+        tilt = ramp * (0.6 * b.sway + g.roll) * sin(2 * pi * phase)
+        frame = body_frame(turn, lean, tilt)
+        # The hips swing with the leading leg, against the shoulders.
+        hips = _waist(actor, out, frame, body_frame(-0.7 * turn, 0.45 * lean, tilt))
+        body = np.array([0, b.hip - actor.low - actor.slouch * (1 - ramp) - g.sink * leg * ramp + bounce, body_z])
     carried = {}
     # A weapon held in a stance and a bow stay there and only ride the steps.
     for side in ("right",) * bool(actor.stance) + ("left",) * ("bow" in actor.ids):
@@ -992,16 +1050,26 @@ def _stride(actor, name, u, start, cycles):
             pitch = g.push * max(0, p / duty - 0.6) / 0.4 - g.heel * max(0, 1 - p / duty / 0.2)
         else:
             pitch = g.push + 0.45 * sin(pi * t) - (g.push + g.heel if g.heel else 0.75) * t
-        actor.leg(out, side, s, body, hips,
-                  (s * actor.at["thigh_left"][0], b.ankle + ramp * lift, body_z + ramp * z), 0.0, ramp * pitch)
-        # Arms pump against the legs.
-        swing = cos(2 * pi * (p - duty / 2)) * ramp
+        rise = ahead = 0.0
+        if natural:
+            # A foot in the air comes off its ball and goes to its heel.
+            rise, ahead = ((1 - sin(pi * t) if t else 1) * v for v in _tipped(b.ankle, (natural.sole[0] * leg, natural.sole[1] * leg), ramp * pitch))
+        actor.leg(out, side, s, body, hips, (s * half, b.ankle + ramp * lift + rise, body_z + ramp * z + ahead), 0.0, ramp * pitch)
         rest = actor.neutral[side]
-        hand = np.array([s * g.hand[0], g.hand[1], g.hand[2] - g.pump * swing])
-        aim = np.array([s * g.aim[0], g.aim[1], g.aim[2] - 0.83 * g.pump * swing])
         if side in carried:
             hand, aim = carried[side]
+        elif natural:
+            # An arm swings from the shoulder as it hangs when the body stands, so what it holds stays in its hold. The trunk
+            # leans, turns and rolls under it, as it does under the head.
+            swing = ramp * cos(2 * pi * (p - natural.after)) * g.pump / STRIDES[name].pump
+            far, bend = (natural.carried, 0.0) if actor.held[side] else (natural.borne, 0.0) if s > 0 and "shield" in actor.ids else natural.loose
+            actor.swing(out, side, frame.T @ _r(far * swing, 0), bend * far * max(0.0, -swing))
+            continue
         else:
+            # Arms pump against the legs.
+            swing = cos(2 * pi * (p - duty / 2)) * ramp
+            hand = np.array([s * g.hand[0], g.hand[1], g.hand[2] - g.pump * swing])
+            aim = np.array([s * g.aim[0], g.aim[1], g.aim[2] - 0.83 * g.pump * swing])
             hand = rest[0] + ramp * (hand - rest[0])
             aim = rest[1] + ramp * (aim - rest[1])
         actor.arm(out, side, s, actor.chest + frame.T @ (hand * actor.reach), frame.T @ upright_to(aim), ramp)
