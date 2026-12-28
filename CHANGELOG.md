@@ -17,6 +17,9 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **`program build --kept`** takes every drawing and model as it lies in the work folder and makes only the sheets that
+  follow from them. A new walk for a finished figure can no longer cost it its face: before, a drawing whose record did not
+  match was painted anew without a word. A program that lacks something is named before the first one is built.
 - **`carriage natural`** lets a body on two legs walk and run out of the way it stands. Each arm swings from the shoulder as it
   rests, so what a hand holds stays in its hold and the wrist is the one of the standing figure. The body goes over the foot
   that stands, the standing knee is nearly straight, and a foot rolls from its heel to its ball on the ground and not through

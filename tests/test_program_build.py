@@ -508,6 +508,43 @@ def test_check_work_before_starting_a_drawing(tmp_path, monkeypatch, drawn):
         packing.build(pack, tmp_path / "work", tmp_path / "elsewhere", stop_after="drawings")
 
 
+def test_kept_drawings_are_taken_as_they_are_and_a_missing_one_is_named_first(tmp_path, monkeypatch, drawn):
+    pack = _pack(tmp_path, 'deliver "title.forge" to "Art/title.jpg"\ndeliver "cover.forge" to "Art/cover.jpg"\n', title=PAGE, cover=PAGE.replace("asset 1 title", "asset 1 cover"))
+    work, game = tmp_path / "work", tmp_path / "game"
+    packing.build(pack, work, game, only=["title"])
+    receipt = work / "art/title/emblem/drawing.json"
+    # Its record names another workflow than its words give today, as after its base was painted anew on another computer.
+    receipt.write_text(json.dumps({"model": "z-image-turbo", "workflow_sha256": "of another day"}), encoding="utf-8")
+    picture = (work / "art/title/emblem/front.png").read_bytes()
+    for maker in ("sculpt", "sculpt_together", "draw"):
+        monkeypatch.setattr(sculpting, maker, lambda *a, **kw: pytest.fail("made something on the graphics card"))
+    (game / "Art/title.jpg").unlink()
+    assert packing.build(pack, work, game, only=["title"], kept=True)["written"] == 1
+    assert (work / "art/title/emblem/front.png").read_bytes() == picture
+    with pytest.raises(ValueError, match="cover: nothing is kept for emblem: no drawing"):
+        packing.build(pack, work, game, kept=True)
+    with pytest.raises(ValueError, match="makes no drawings"):
+        packing.build(pack, work, game, kept=True, stop_after="models")
+
+
+def test_a_kept_model_has_to_be_the_one_its_record_names(tmp_path):
+    program = parse('asset 1 squire "A squire"\npart body skin - - armour #888888\nsculpt body 1.8 "A squire" seed 3\n')
+    folder = tmp_path / "body"
+    folder.mkdir()
+    (folder / "front.png").write_bytes(b"a drawing")
+    (folder / "drawing.json").write_text('{"model": "z-image-turbo"}', encoding="utf-8")
+    (folder / "mesh.glb").write_bytes(b"a model")
+    (folder / "geometry.json").write_text(json.dumps({"worker": "one", "mesh_sha256": "of another model"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="body: no model"):
+        sculpting.as_kept(program, tmp_path)
+    (folder / "geometry.json").write_text(json.dumps({"worker": "one", "mesh_sha256": sculpting.sha256_file(folder / "mesh.glb")}), encoding="utf-8")
+    with pytest.raises(ValueError, match="body: no sides"):
+        sculpting.as_kept(program, tmp_path)
+    for side in ("left", "right"):
+        (folder / f"{side}.png").write_bytes(b"a side")
+    assert sculpting.as_kept(program, tmp_path)["parts"]["body"]["geometry"]["worker"] == "one"
+
+
 def test_audit_compares_images_and_source_without_writing(tmp_path, blender):
     from text2model_forge.asset_language.sprite_audit import audit
 
