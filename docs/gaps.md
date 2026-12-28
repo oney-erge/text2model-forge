@@ -673,7 +673,16 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Done:** `program build --kept` takes every drawing and model as it lies in the work folder and makes only what follows from them. What is missing is named before the first program is built.
 - **Tests:** `test_kept_drawings_are_taken_as_they_are_and_a_missing_one_is_named_first`, `test_a_kept_model_has_to_be_the_one_its_record_names`.
 - **Still open:** a build without the word still paints such a drawing anew. The record would have to name a base by its words, seed and model and not by its content, which makes every record of today out of date once.
+- **Seen again on two more of the same 223:** the picture a drawing was started from was no longer kept at all. Asking with `--dry-run` did not show it, because that build stops before it looks for the picture. Running the real step on a copy of the figure's folder with no image server in reach shows it in a fraction of a second.
 - **Still open:** a build replaces `pack.json` after every program. On Windows that fails while another program reads the file, and the build of that program ends in an error although its sheets are whole. Copy the file when no build runs.
+
+### G83. A hand that touched the body in the drawing pulls a strip of skin behind it
+
+**Status: Open.**
+
+- **Seen:** a king whose left hand rests at his hip in the drawing. The geometry model makes hand and hip one surface. When he raises the arm, the triangles between them stretch into a pointed strip as long as 44 % of his height. A monk shows the same strip at his belly, and three other figures small streaks under a raised arm.
+- **Measured on 221 figures:** how much area the triangles have that are at least four times as long as at rest and longer than 6 % of the figure. The king is third of all. The measure alone does not decide: a robe between two legs scores as high and looks right, so the highest ones have to be looked at.
+- **What would close it:** cut the surface where a hand or forearm meets the trunk, before the skin is bound, and close both sides; and say the measure on the figure's report, for the arms only, so that a robe does not count.
 
 ## Running it
 
