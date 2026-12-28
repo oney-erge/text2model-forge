@@ -219,13 +219,13 @@ def _temper(tokens) -> Temper:
 
 
 def _hands(tokens) -> Hands:
-    usage = "with fingers [wide SHARE] [firm]"
+    usage = "with fingers [wide SHARE] [firm] [easy]"
     if tokens[:2] != ["with", "fingers"]:
         raise ValueError(f"expected hands {usage}")
-    rest = [word for word in tokens[2:] if word != "firm"]
-    if len(tokens) - len(rest) > 3:
+    said = {word: tokens[2:].count(word) for word in ("firm", "easy")}
+    if max(said.values()) > 1:
         raise ValueError(f"expected hands {usage}")
-    return Hands(**_named(rest, ("wide",), f"hands {usage}"), firm=len(tokens) - len(rest) == 3)
+    return Hands(**_named([word for word in tokens[2:] if word not in said], ("wide",), f"hands {usage}"), **{word: bool(times) for word, times in said.items()})
 
 
 def _mask(tokens, before: Mask | None = None) -> Mask:
@@ -743,7 +743,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     if m := program.temper:
         rows.append(line("temper", "weight", m.weight, "fury", m.fury, "crouch", m.crouch))
     if program.hands:
-        rows.append(line("hands", "with", "fingers", *(("wide", program.hands.wide) if program.hands.wide else ()), *(("firm",) if program.hands.firm else ())))
+        rows.append(line("hands", "with", "fingers", *(("wide", program.hands.wide) if program.hands.wide else ()), *(word for word in ("firm", "easy") if getattr(program.hands, word))))
     if g := program.glow:
         rows.append(line("glow", g.paint, "strength", g.strength, "reach", g.reach))
     if t := program.trail:

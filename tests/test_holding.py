@@ -96,9 +96,15 @@ def test_the_line_is_read_and_written_and_older_programs_stay_as_they_were(tmp_p
     for line in ("hands with fingers firm", "hands with fingers wide 0.08 firm"):
         firm = parse(WORDS + line + "\n")
         assert firm.hands.firm and parse(expanded_source(firm)) == firm and firm.revision != said.revision
+        # A word that came later is not in a program that does not say it, so that program is the one it was.
+        assert not firm.hands.easy and "easy" not in firm.model_dump()["hands"]
+    for line in ("hands with fingers easy", "hands with fingers firm easy", "hands with fingers easy wide 0.08 firm"):
+        easy = parse(WORDS + line + "\n")
+        assert easy.hands.easy and easy.hands.firm == ("firm" in line) and parse(expanded_source(easy)) == easy
+        assert easy.revision != parse(WORDS + line.replace(" easy", "") + "\n").revision
     assert "hands" not in plain.model_dump() and "hands" not in expanded_source(plain)
     assert parse(WORDS + HANDS).revision != plain.revision
-    for line in ("hands", "hands with claws", "hands with fingers thick 1", "hands with fingers wide 0.5", "hands with fingers firm firm", "hands with fingers narrow"):
+    for line in ("hands", "hands with claws", "hands with fingers thick 1", "hands with fingers wide 0.5", "hands with fingers firm firm", "hands with fingers easy easy", "hands with fingers narrow"):
         with pytest.raises(ValueError):
             parse(WORDS + line + "\n")
     # One shared file gives them to a whole set, and a program of it can do without.
@@ -225,6 +231,36 @@ def test_in_a_blow_a_weapon_keeps_the_line_of_its_stroke(art, knight):
         one, two = (m[:3, 1] / np.linalg.norm(m[:3, 1]) for m in (one, two))
         assert np.degrees(np.arccos(np.clip(one @ two, -1, 1))) < 3
     assert report["hands"]["off_the_stroke_deg"]["right"] < 1 and report["hands"]["shaft_in_the_fist_deg"]["right"] < 90
+
+
+def test_told_so_a_wrist_is_at_ease_and_every_movement_begins_in_the_hold_the_figure_rests_in(art, knight):
+    """A wrist that goes as far as it can while the figure only stands looks buckled. Told so, the fist goes on along its shaft until
+    the wrist is at ease. A game plays each movement by itself, so each of them begins in that hold, whatever follows it in the clip."""
+    plain = Pose(embody.preview(parse(BODY + SWORD + SHIELD + MOVES), art / "sword")[0])
+    data, report = embody.preview(parse(BODY + SWORD + SHIELD + "hands with fingers easy\n" + MOVES), art / "sword")
+    first, easy = Pose(knight[0]), Pose(data)
+
+    def bent(clip, i):
+        fore, hand = (clip.world(name, i)[:3, :3] for name in ("forearm_right", "hand_right"))
+        return np.degrees(np.arccos(np.clip(-fore[:, 1] @ hand @ (holding.GRIP.T @ (0, -1.0, 0)), -1, 1)))
+
+    def fist(clip, i):
+        """Where the right hand is, as the chest sees it."""
+        return (np.linalg.inv(clip.world("chest", i)) @ clip.world("hand_right", i))[:3, 3]
+
+    begins = [i["start_s"] for i in report["intervals"]]
+    there = lambda clip: np.array([fist(clip, clip.at(seconds)) for seconds in begins])  # noqa: E731
+    assert bent(easy, easy.at(0.0)) < bent(first, first.at(0.0)) - 8
+    # The fist is where it rests at the first moment of every movement. Without the word it is where the next moments let it be.
+    assert np.linalg.norm(there(easy) - there(easy)[0], axis=1).max() < 0.005 < 0.02 < np.linalg.norm(there(first) - there(first)[0], axis=1).max()
+    assert max(bent(easy, easy.at(seconds)) for seconds in begins) < bent(easy, easy.at(0.0)) + 1
+    # The sword stands as the motion asks, and keeps the line of its stroke.
+    blow = next(i for i in report["intervals"] if "strike" in i)
+    swing = np.linspace(blow["start_s"] + 0.4 * (blow["contact_s"] - blow["start_s"]), blow["contact_s"] + 0.5 * (blow["end_s"] - blow["contact_s"]), 9)
+    for seconds, most in [(0.1, 10), (0.5, 10), (0.9, 10), *((moment, 3) for moment in swing)]:
+        one, two = (clip.world("weapon", clip.at(seconds))[:3, 1] for clip in (plain, easy))
+        assert np.degrees(np.arccos(np.clip(one @ two / np.linalg.norm(one) / np.linalg.norm(two), -1, 1))) < most
+    assert len(easy.times) == len(first.times)
 
 
 def flat(clip, seconds):

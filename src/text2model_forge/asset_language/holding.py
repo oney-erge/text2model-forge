@@ -991,6 +991,7 @@ class Task:
     trunk: dict  # the skin of the hips, the chest and the head, in the axes of these joints
     firm: dict | None = None  # side: the axes of the shaft and the edge of what it holds, as the thing was drawn; it does not turn in the fist
     guard: np.ndarray | None = None  # points on a shield that hangs on the left forearm, in its own axes
+    easy: tuple[float, float] | None = None  # degrees a wrist bends to the thumb and to the little finger while it is at ease, for a figure that asks for it
 
 
 def taken(program, props, pitch):
@@ -1057,6 +1058,8 @@ def within(kind, radius, pitch, side):
 
 LOOSE = Limits((-10, 16), (-12, 22), 55)  # an empty hand
 LIFT = 5  # finger's breadths, at most, by which a fist goes to a better place on the way of its shaft
+EASE = 10  # the same for a fist that looks for a place where its wrist is at ease
+STILL = 30  # moments a figure is taken to stand still before and after each of its movements
 CLEAR = 0.5  # finger's breadths between a shield and the body it is carried in front of
 FAR = 10  # finger's breadths, at most, by which an arm carries a shield further out than the kit does
 LONG = 8  # palms of the kit from the fist to the place on a weapon whose way counts
@@ -1245,12 +1248,14 @@ def _raised(arm: _Arm, task: Task, limits, spot, along, pole):
     """Where a fist has to be so that its wrist can point a shaft in the direction `along`, while nothing moves fast.
 
     A hand far below its elbow cannot hold a sword upright. The blade would lean to whoever stands in front, who then sees little of
-    it. Someone who stands or walks lifts the fist instead, along the shaft, so that the shaft stays on its line."""
+    it. Someone who stands or walks lifts the fist instead, along the shaft, so that the shaft stays on its line. For a figure whose
+    wrists are to be at ease the fist goes as far as a resting wrist asks."""
     tip = spot + LONG * task.palm * along
     pace = np.linalg.norm(np.gradient(tip, axis=0), axis=1) / task.palm if len(tip) > 1 else np.zeros(len(tip))
     calm = _even(1 - _smooth((pace - 0.15) / 0.35), 6.0)
     # The angles between forearm and shaft that a wrist reaches, with a little to spare.
-    least, most = (np.radians(90 - at) - LEAN for at in (limits.aside[1] - 5, limits.aside[0] + 5))
+    (thumb, little), far = (task.easy, EASE) if task.easy else ((limits.aside[0] + 5, limits.aside[1] - 5), LIFT)
+    least, most = (np.radians(90 - at) - LEAN for at in (little, thumb))
     moved, way = np.zeros(len(spot)), spot - pole
     for _ in range(5):
         fist = spot + moved[:, None] * along
@@ -1258,7 +1263,7 @@ def _raised(arm: _Arm, task: Task, limits, spot, along, pole):
         way = fist - elbow
         up = _dot(way, along)
         off = np.linalg.norm(way - up[:, None] * along, axis=1)
-        moved = np.clip(moved + np.clip(up, off / np.tan(most), off / np.tan(least)) - up, -LIFT * task.pitch, LIFT * task.pitch)
+        moved = np.clip(moved + np.clip(up, off / np.tan(most), off / np.tan(least)) - up, -far * task.pitch, far * task.pitch)
     return spot + (calm * _even(moved, 4.0))[:, None] * along
 
 
@@ -1286,16 +1291,27 @@ def _times(a, b):
     return np.column_stack([w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2, w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2, w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2])
 
 
-def solve(scene, task: Task, limits: Limits, poses, clock, blows, report):
-    """Close the hands on what they hold in every pose of a clip. `clock` tells when each of them is, and `blows` when a strike starts,
-    meets its target and ends.
+def solve(scene, task: Task, limits: Limits, poses, clock, blows, report, begins=()):
+    """Close the hands on what they hold in every pose of a clip. `clock` tells when each of them is, `blows` when a strike starts,
+    meets its target and ends, and `begins` when each movement of the clip begins.
 
     The kit says where a thing is and where it points. It holds it with a rigid fist straight in front of the forearm. Here the
     wrist, the elbow and the other hand are found that hold it there. A wrist goes only so far. Between two blows the thing gives
     way and lies in the fist. In a blow it keeps the line of its stroke, which is what is seen of a blow from afar, and its shaft
-    leans in the fist by what the wrist could not do, as a hand lets a sword go forward in a cut."""
+    leans in the fist by what the wrist could not do, as a hand lets a sword go forward in a cut.
+
+    A game plays each movement by itself, after any other one. A hold that is found over the whole clip depends on what comes
+    before and after a movement, and jumps where the game cuts. For a figure whose wrists are to be at ease each movement is
+    solved as it is played: the figure stands still for a while where it begins and where the clip ends."""
     from scipy.spatial.transform import Rotation
 
+    if task.easy and len(begins):
+        still = np.unique(np.minimum(np.append(np.searchsorted(clock, np.asarray(begins, float) - 1e-9), len(clock) - 1), len(clock) - 1))
+        times = np.ones(len(clock), int)
+        times[still] += STILL
+        order = np.repeat(np.arange(len(clock)), times)
+        solved = solve(scene, task, limits, [dict(poses[i]) for i in order], clock[order], blows, report)
+        return [solved[k] for k in np.cumsum(times) - 1 - np.where(times > 1, STILL // 2, 0)]
     turns = lambda name: Rotation.from_quat(np.array([pose[name, "rotation"] for pose in poses], float)).as_matrix()  # noqa: E731
     count, nothing = len(poses), np.zeros(len(poses))
     meant, asked, arms, hands, things, lines, leans = {}, {}, {}, {}, {}, {}, {}
