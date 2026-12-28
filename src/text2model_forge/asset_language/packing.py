@@ -246,7 +246,7 @@ def _wanted(program: Program) -> list[str]:
     return made
 
 
-def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: str | None = None, before: dict | None = None) -> tuple[dict, dict[str, bytes | Image.Image]]:
+def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: str | None = None, before: dict | None = None, kept: bool = False) -> tuple[dict, dict[str, bytes | Image.Image]]:
     """Draw, model, render and finish one program in the work folder. Returns what it is and its finished files by name.
 
     `before` is what the last build wrote down about it. Frames and sheets that were made of the same things stay as they are.
@@ -256,9 +256,9 @@ def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: st
     made = _wanted(program)
     art, files, about = work / "art" / member["name"], {}, {}
     if any(p.made for p in program.parts):
-        from .sculpting import sculpt
+        from .sculpting import as_kept, sculpt
 
-        about = _sources(sculpt(program, art, comfy_url=comfy_url))
+        about = _sources(as_kept(program, art) if kept else sculpt(program, art, comfy_url=comfy_url))
     else:
         art = None
     # Asked after the drawing, which is part of what the rest is made of.
@@ -395,13 +395,17 @@ def _out_from(work: Path, written: str) -> Path:
 
 
 def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None, blender: Path | None = None, comfy_url: str | None = None, dry_run: bool = False, stop_after: str = "files",
-          production: Path | None = None, cache_dir: Path | None = None) -> dict:
+          production: Path | None = None, cache_dir: Path | None = None, kept: bool = False) -> dict:
     """Build a program or a pack into `out`. `work` keeps drawings, models and sheets between runs, and what was delivered.
 
     With `stop_after` "models" only the graphics card's part is done, for all programs together. The build that comes later finds it
     and does the rest, also while this one already works on other programs: this one writes nothing but the folders of its own.
     "drawings" stops before the models. Both leave pages in the folder `look` of `work` that show the drawings large, and a whole
-    build leaves some with the frames that its `faults` are about."""
+    build leaves some with the frames that its `faults` are about.
+
+    With `kept` every drawing and model is taken as it lies in `work`, and nothing is made on the graphics card but the sheets."""
+    if kept and (stop_after != "files" or production):
+        raise ValueError("--kept makes no drawings and no models: it goes neither with --stop-after nor with --production")
     pack, found, readers = members(source)
     run = None
     if production:
@@ -445,6 +449,16 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
         totals, details = estimate(programs, work, stop_after)
         return {"pack": pack, "status": "dry_run", "readers": readers, "estimate": totals, **extra,
                 "members": [{"name": m["name"], "delivers": wanted[m["name"]], "to": m["to"], "estimate": details[m["name"]]} for m in chosen]}
+    if kept:
+        from .sculpting import as_kept
+
+        for name, program in programs.items():
+            try:
+                as_kept(program, work / "art" / name)
+            except (ValueError, OSError) as reason:
+                refused.append(f"{name}: {reason}")
+        if refused:
+            raise ValueError("\n".join(refused))
     index = work / "pack.json"
     before = json.loads(index.read_text(encoding="utf-8")) if index.is_file() else {}
     if before.get("production") and not run:
@@ -456,7 +470,7 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
     if run:
         run.art(programs, drawings=stop_after == "drawings")
     failed = {}
-    if stop_after != "files" or len(chosen) > 1:
+    if not kept and (stop_after != "files" or len(chosen) > 1):
         from .sculpting import sculpt_together
 
         failed = sculpt_together([(programs[member["name"]], work / "art" / member["name"]) for member in chosen], work / "art", comfy_url=comfy_url,
@@ -504,7 +518,7 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
     for member in chosen:
         started = monotonic()
         try:
-            about, files = make(member, work, blender=blender, comfy_url=comfy_url, before=known.get(member["name"]))
+            about, files = make(member, work, blender=blender, comfy_url=comfy_url, before=known.get(member["name"]), kept=kept)
             files = {name: _bytes(file, name, quality) for name, file in _placed(member, files).items()}
         except (ValueError, OSError) as reason:
             raise ValueError(f"{member['name']}: {reason}") from reason

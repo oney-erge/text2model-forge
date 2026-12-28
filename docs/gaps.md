@@ -665,6 +665,16 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **The second hand on a pole** was bent 40 degrees to the back of the hand and turned 71 of the 82 degrees a wrist goes, on a figure that only stands. A hand that helps closed on a haft one way round only, with its thumb to the end the first hand's thumb points to. With `easy` it is tried both ways round, and the way that asks less of its wrist is kept for the whole clip. On a sculpted pikeman the bend at rest falls from 40 to 3 degrees and the turn from 71 to 54; on a figure whose second hand was at ease already nothing changes. The report says `second_hand_turned_round`.
 - **Still open:** a wrist is still bent as far as it goes in a blow, which is right, and the skin shows a kink there, because a turn of the forearm is not spread along it.
 
+### G82. New sheets for a finished figure could paint the figure anew
+
+**Status: Partly closed.**
+
+- **Seen:** 223 finished figures got a new walk on two computers. The records of three of them no longer matched, and the first of these to be built was painted anew: the record of a drawing names the picture it was started from by its content. That base had been painted again on the other computer from the same words, and two graphics cards do not paint the same bytes. That figure's drawing came back from the other computer.
+- **Done:** `program build --kept` takes every drawing and model as it lies in the work folder and makes only what follows from them. What is missing is named before the first program is built.
+- **Tests:** `test_kept_drawings_are_taken_as_they_are_and_a_missing_one_is_named_first`, `test_a_kept_model_has_to_be_the_one_its_record_names`.
+- **Still open:** a build without the word still paints such a drawing anew. The record would have to name a base by its words, seed and model and not by its content, which makes every record of today out of date once.
+- **Still open:** a build replaces `pack.json` after every program. On Windows that fails while another program reads the file, and the build of that program ends in an error although its sheets are whole. Copy the file when no build runs.
+
 ## Running it
 
 ### G20. Setup of the small geometry model was undocumented

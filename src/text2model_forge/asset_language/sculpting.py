@@ -1083,6 +1083,37 @@ def sculpt(program: Program, out: Path, *, parts: list[str] | None = None, stop_
     return report
 
 
+def as_kept(program: Program, out: Path) -> dict:
+    """What `sculpt` reports, read from the parts that lie in `out` already. Nothing is drawn, modelled or compared with the words.
+
+    A drawing counts as out of date when anything it was started from is another picture now, also when the same words painted
+    it anew on another computer. Whoever only wants new sheets of a figure they like must not get another figure for that."""
+    from .library import brought
+
+    settings, report, missing = resolve_settings(), {"parts": {}}, []
+    for piece in program.parts:
+        if not piece.made:
+            continue
+        folder = out / piece.id
+        if piece.scan:
+            report["parts"][piece.id] = {"scan": brought(folder)}
+            continue
+        drawing, geometry = _receipt(folder / "drawing.json"), _receipt(folder / "geometry.json")
+        lacks = [] if drawing and (folder / "front.png").is_file() else ["drawing"]
+        if piece.sculpt:
+            mesh = folder / "mesh.glb"
+            if not mesh.is_file() or sha256_file(mesh) != geometry.get("mesh_sha256"):
+                lacks.append("model")
+            elif settings.get("sculpt.back_keep" if role(piece) == "held" else "sculpt.side_keep") and not geometry.get("own_surface"):
+                if not all((folder / f"{name}.png").is_file() for name in views(program, piece, settings.get("sculpt.view_step"))):
+                    lacks.append("sides")
+        missing += [f"{piece.id}: no {what}" for what in lacks]
+        report["parts"][piece.id] = {"drawing": drawing, **({"geometry": geometry} if piece.sculpt else {})}
+    if missing:
+        raise ValueError(f"nothing is kept for {', '.join(missing)}. Leave out --kept to make it")
+    return report
+
+
 def sculpt_together(programs: list[tuple[Program, Path]], root: Path, *, comfy_url: str | None = None, stop_after: str = "geometry") -> dict[str, str]:
     """What `sculpt` does, for several programs whose folders lie under `root`: all drawings, then all models, then all sides.
     Each model loads once for all of them instead of once for every program, which on a fast card takes longer than the work itself.

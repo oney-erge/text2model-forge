@@ -173,6 +173,8 @@ def register(subparsers) -> None:
     whole.add_argument("--stop-after", choices=("drawings", "models", "files"), default="files",
                        help="drawings: only draw, and show every drawing large with all its words in the folder look; "
                             "models: draw and model, for all programs together; a later build does the rest and delivers it")
+    whole.add_argument("--kept", action="store_true",
+                       help="take every drawing and model as it lies in the work folder and make only what follows from them; a program that lacks one is refused")
     panes = verbs.add_parser("frames", help="cut the interface frames of a program out of its drawn materials")
     panes.add_argument("program", type=Path)
     panes.add_argument("--art", type=Path, required=True, help="drawings from program sculpt")
@@ -735,7 +737,7 @@ def _run(args):
         from .packing import build
 
         return build(args.source, args.work, args.out, only=args.only, blender=args.blender, comfy_url=args.comfy_url, dry_run=args.dry_run, stop_after=args.stop_after,
-                     production=args.production, cache_dir=args.cache)
+                     production=args.production, cache_dir=args.cache, kept=args.kept)
     if args.verb == "frames":
         from .framing import frames
 
