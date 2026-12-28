@@ -23,8 +23,8 @@ period, minor versions may change experimental worker and UI contracts.
   it. Without the line a figure walks exactly as it did.
 - **`hands with fingers easy`** puts a wrist at ease while the figure stands or walks. The fist goes along its shaft until
   the wrist is bent no further than a resting hand's (`ease` under `[hold]`), and every movement begins and ends in the
-  hold the figure rests in, so a sheet that is cut where a movement begins does not jump. Without the word a figure is
-  drawn exactly as it was.
+  hold the figure rests in, so a sheet that is cut where a movement begins does not jump. A second hand on a haft takes
+  it the way round that asks less of its wrist. Without the word a figure is drawn exactly as it was.
 - **`hands with fingers firm`** leaves a weapon in the fist as the motion turns it, as a figure without these hands holds it.
   The edge that goes ahead in a blow made a blade a line from the front and from behind, and the head of an axe was gone.
 - **`pace even`** keeps every sheet of a program at an even pace. Frames that follow the motion gave a wind-up one or two long

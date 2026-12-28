@@ -469,6 +469,27 @@ def test_a_hand_stays_outside_a_body_that_is_stouter_than_the_motion_thinks():
     assert np.allclose(holding._outside(scene, task, [{}] * count, beside), beside)
 
 
+def test_a_hand_that_helps_takes_the_haft_the_way_round_that_asks_less_of_its_wrist(art, woodcutter):
+    """A second hand can close on a haft with its thumb to either end of it. Told that wrists are to be at ease, it takes the way
+    round that asks less of its wrist, keeps it through the clip, and still closes on the haft."""
+    more = 'phase e swing weapon 1.0 1 "e"\nstrike c cleave\nstrike e sweep\n'
+
+    def bent(data):
+        """How far the left wrist is bent, in every third moment."""
+        clip = Pose(data)
+        turns = [[clip.world(name, i)[:3, :3] for name in ("forearm_left", "hand_left")] for i in range(0, len(clip.times), 3)]
+        return np.degrees([np.arccos(np.clip(-fore[:, 1] @ hand @ (holding.GRIP.T @ (0, -1.0, 0)), -1, 1)) for fore, hand in turns])
+
+    for stance, turned in (("spear", True), ("ready", False)):
+        words = BODY + AXE + f"stance {stance}\n" + "{}" + MOVES + more
+        first = woodcutter if stance == "ready" else embody.preview(parse(words.format(HANDS)), art / "axe")
+        made = [first, embody.preview(parse(words.format("hands with fingers easy\n")), art / "axe")]
+        (plain, easy), (was, now) = [report["hands"] for _, report in made], [bent(data) for data, _ in made]
+        assert "second_hand_turned_round" not in plain and easy["second_hand_turned_round"] == turned
+        assert easy["second_hand"]["moments"] >= plain["second_hand"]["moments"] and easy["second_hand"]["off_m"] < 0.02
+        assert now.max() < was.max() - 5 and now.mean() < was.mean() if turned else abs(now.mean() - was.mean()) < 1
+
+
 def test_the_second_hand_closes_on_the_haft_and_opens_beside_it(woodcutter):
     data, report = woodcutter
     clip = Pose(data)

@@ -898,6 +898,11 @@ def _strain(aside, bend, limits):
     return np.hypot(aside / np.maximum(np.where(aside > 0, a1, -a0), 1e-6), bend / np.maximum(np.where(bend > 0, b1, -b0), 1e-6))
 
 
+def _asks(aside, bend, about):
+    """How much a hold asks of a wrist that is bent and turned by so many degrees. A hand lies a little to its back by itself."""
+    return (aside / 25) ** 2 + ((bend - 8) / 32) ** 2 + (about / 55) ** 2
+
+
 def _bound(strain):
     """What is left of an angle that asks so much of a joint. Small ones stay, and large ones come close to the most."""
     return 1 / (1 + strain ** 6) ** (1 / 6)
@@ -925,7 +930,7 @@ def _held(arm: _Arm, spot, along, pole, limits, wish=None, sure=None):
     aside, bend, about, _ = (np.degrees(v) if v.ndim == 3 else v for v in arm.angles(hand, elbow, wrist))
     (a0, a1), (b0, b1), most = limits.aside, limits.bend, limits.turn
     bends = (wide(a0), wide(a1)), (wide(b0), wide(b1))
-    cost = (aside / 25) ** 2 + ((bend - 8) / 32) ** 2 + (about / 55) ** 2 + (np.degrees(swivel) / np.where(swivel < 0, 25, 40)) ** 2
+    cost = _asks(aside, bend, about) + (np.degrees(swivel) / np.where(swivel < 0, 25, 40)) ** 2
     cost = cost + (50 * np.maximum(_strain(aside, bend, bends) - 1, 0) / 6) ** 2 + (_beyond(about, -wide(most), wide(most)) / 6) ** 2 + (np.maximum(over, 0) / 0.01) ** 2
     if wish is not None:
         off = np.degrees(np.arccos(np.clip(_dot(hand[..., 2], wide(_unit(wish - _dot(wish, along)[:, None] * along))), -1, 1)))
@@ -1329,13 +1334,15 @@ def solve(scene, task: Task, limits: Limits, poses, clock, blows, report, begins
         asked[side] = elbow, _outside(scene, task, poses, spot), axes
 
     def close(side, spot, along, hold, wish=None, sure=None):
-        """`hold` tells for every moment how much this hand holds something. An empty one hangs as it likes."""
+        """`hold` tells for every moment how much this hand holds something. An empty one hangs as it likes. Returns how much
+        the hold asks of the wrist over the clip."""
         mix = lambda one, two: tuple(b + (a - b) * hold for a, b in zip(one, two))  # noqa: E731
         now = Limits(mix(limits.aside, LOOSE.aside), mix(limits.bend, LOOSE.bend), LOOSE.turn + (limits.turn - LOOSE.turn) * hold)
         hand, elbow, wrist, frame = _held(arms[side], spot, _unit(along), asked[side][0], now, wish, sure)
         lines[side] = _unit(along)
         leans[side] = _leaning(hand, lines[side], struck) if task.hands[side] in ("weapon", "offhand") else np.broadcast_to(np.eye(3), hand.shape)
         hands[side], things[side] = (hand, frame, elbow), (wrist + hand @ arms[side].offset, hand @ leans[side])
+        return float((hold * _asks(*np.degrees(arms[side].angles(hand, elbow, wrist)[:3]))).sum())
 
     def to(side, spot, along, much):
         """What the kit asks of a hand, led over to another place where it helps to hold something."""
@@ -1387,7 +1394,14 @@ def solve(scene, task: Task, limits: Limits, poses, clock, blows, report, begins
                     break
                 # Both arms have to reach it, also where a stout body keeps the first hand away.
                 close("right", spot - _early(short) * _unit(on - arm.shoulder), axes[..., 1], nothing + 1)
-            close("left", *to("left", on, shaft, helps), helps)
+            # A hand that only helps can take a shaft either way round. One whose wrist is to be at ease takes the way that
+            # asks less of it, and keeps it for the whole clip.
+            ways = [to("left", on, way, helps) for way in ((shaft, -shaft) if task.easy else (shaft,))]
+            asks = [close("left", *way, helps) for way in ways]
+            if len(asks) > 1:
+                report["second_hand_turned_round"] = asks[1] < asks[0]
+                if asks[0] <= asks[1]:
+                    close("left", *ways[0], helps)
             away = things["left"][0] - held
             gap = np.linalg.norm(away - _dot(away, shaft)[:, None] * shaft, axis=1)[helps > 0.99]
         # A shield hangs on the forearm, which keeps its slope. The arm carries it where the body leaves room.
