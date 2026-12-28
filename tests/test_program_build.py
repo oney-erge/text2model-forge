@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from threading import Event
 
 import numpy as np
 import pytest
@@ -349,7 +350,8 @@ def test_what_is_made_of_the_same_things_is_not_modelled_again(tmp_path, blender
     monkeypatch.setattr(packing, "_forge", lambda: "another forge")
     assert len({first, packing.made_of(program, art), packing.made_of(program, None)}) == 3
     packing.build(pack, work, game, blender="blender")
-    assert modelled == ["squire"] * 4 + ["arrow"] and len(blender) == 6
+    # Which of the two is compiled first does not matter: one is prepared while the other is made.
+    assert sorted(modelled) == ["arrow"] + ["squire"] * 4 and len(blender) == 6
 
 
 @pytest.mark.parametrize(("lines", "reason"), [
@@ -543,6 +545,34 @@ def test_a_kept_model_has_to_be_the_one_its_record_names(tmp_path):
     for side in ("left", "right"):
         (folder / f"{side}.png").write_bytes(b"a side")
     assert sculpting.as_kept(program, tmp_path)["parts"]["body"]["geometry"]["worker"] == "one"
+
+
+def test_the_next_model_is_compiled_while_a_program_renders_and_comes_out_the_same(tmp_path, monkeypatch, blender):
+    squire = BASE + "kit armour\n" + VIEWS
+    lines = "".join(f'deliver "{name}.forge" to "Units/*"\n' for name in ("squire", "warden"))
+    pack = _pack(tmp_path, lines, squire=squire, warden=squire.replace("asset 1 squire", "asset 1 warden"))
+    alone = [packing.build(pack, tmp_path / "alone", tmp_path / "a", only=[name], blender="blender")["members"][0] for name in ("squire", "warden")]
+    begun, modelled, compiled, run = Event(), [], packing.compiled, spriting.subprocess.run
+
+    def counted(program, *rest, **more):
+        modelled.append(program.asset)
+        if program.asset == "warden":
+            begun.set()
+        return compiled(program, *rest, **more)
+
+    def render(command, **options):
+        assert begun.wait(60), "the second model waited until the first program was rendered"
+        return run(command, **options)
+
+    monkeypatch.setattr(packing, "compiled", counted)
+    monkeypatch.setattr(spriting.subprocess, "run", render)
+    both = packing.build(pack, tmp_path / "both", tmp_path / "b", blender="blender")
+    assert sorted(modelled) == ["squire", "warden"] and [m["files"] for m in both["members"]] == [m["files"] for m in alone]
+    for name in ("squire", "warden"):
+        assert (tmp_path / "both/sprites" / name / "model.glb").read_bytes() == (tmp_path / "alone/sprites" / name / "model.glb").read_bytes()
+    # Nothing is prepared that nobody needs.
+    modelled.clear()
+    assert packing.build(pack, tmp_path / "both", tmp_path / "b", blender="blender")["written"] == 0 and modelled == []
 
 
 def test_audit_compares_images_and_source_without_writing(tmp_path, blender):

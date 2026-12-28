@@ -17,6 +17,9 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **A build of several programs compiles the next model while Blender renders the one before.** The card no longer waits for
+  the processor between two figures. On a batch of finished fighters the compile was 17 of 55 to 75 seconds a figure. There is
+  still one Blender at a time, and every file comes out the same.
 - **`program build --kept`** takes every drawing and model as it lies in the work folder and makes only the sheets that
   follow from them. A new walk for a finished figure can no longer cost it its face: before, a drawing whose record did not
   match was painted anew without a word. A program that lacks something is named before the first one is built.

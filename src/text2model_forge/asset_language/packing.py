@@ -25,6 +25,7 @@ from importlib.util import find_spec
 import json
 import os
 import shlex
+from concurrent.futures import Future, ThreadPoolExecutor
 from functools import cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -237,6 +238,13 @@ def _sheet_files(manifest: dict) -> list:
     return [manifest.get("portrait"), *(name for sheet in manifest["sheets"] for name in (sheet["file"], sheet.get("mask")))]
 
 
+def _stand(folder: Path, made: str, before: dict | None) -> bool:
+    """Whether the sheets in `folder` are the ones this program was last built into, so its model is not needed again."""
+    before = before or {}
+    kept = _whole(folder / "sprites.json", _sheet_files) if before.get("made_of") == made else None
+    return bool(kept and kept.get("made_from") and kept["made_from"] == before.get("sheets_of"))
+
+
 def _wanted(program: Program) -> list[str]:
     """What a program delivers, or the reason why it cannot be made."""
     made = kinds(program)
@@ -246,10 +254,12 @@ def _wanted(program: Program) -> list[str]:
     return made
 
 
-def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: str | None = None, before: dict | None = None, kept: bool = False) -> tuple[dict, dict[str, bytes | Image.Image]]:
+def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: str | None = None, before: dict | None = None, kept: bool = False,
+         ready: tuple[str, Future] | None = None) -> tuple[dict, dict[str, bytes | Image.Image]]:
     """Draw, model, render and finish one program in the work folder. Returns what it is and its finished files by name.
 
     `before` is what the last build wrote down about it. Frames and sheets that were made of the same things stay as they are.
+    `ready` is its model, compiled while the program before it was rendered, and what that model was made of.
     """
     program = member.get("resolved") or read(member["program"])
     production = member.get("production")
@@ -272,18 +282,18 @@ def make(member: dict, work: Path, *, blender: Path | None = None, comfy_url: st
         files |= {name: (folder / name).read_bytes() for name in ["frames.json", *(frame["file"] for frame in report["frames"])]}
     @cache
     def full():
+        if ready and ready[0] == about["made_of"]:
+            return ready[1].result()
         return production.compile(program, art) if production else compiled(program, art)
 
     if {"sprites", "still"} & set(made):
         from .spriting import sprites
 
         folder = work / "sprites" / member["name"]
-        kept = _whole(folder / "sprites.json", _sheet_files) if same else None
-        # The model is only needed again when the sheets are not the ones this program was last built into.
-        if kept is None or not kept.get("made_from") or kept["made_from"] != before.get("sheets_of"):
-            about["reused"] = bool(sprites(program, *full(), folder, blender=blender, art=art, reuse=True, **({"library": production.library} if production else {})).get("reused"))
-        else:
+        if _stand(folder, about["made_of"], before):
             about["reused"] = True
+        else:
+            about["reused"] = bool(sprites(program, *full(), folder, blender=blender, art=art, reuse=True, **({"library": production.library} if production else {})).get("reused"))
         manifest = json.loads((folder / "sprites.json").read_text(encoding="utf-8"))
         about["sheets_of"] = manifest.get("made_from")
         # What was measured on the sheets and a person should look at. It is said and stops nothing.
@@ -514,19 +524,33 @@ def build(source: Path, work: Path, out: Path, *, only: list[str] | None = None,
         index.parent.mkdir(parents=True, exist_ok=True)
         _replace(index, (json.dumps({"schema_version": 1, "pack": pack, "out": _out_seen_from(work, root), "status": "needs_review", "readers": read_by, **({"production": run.index()} if run else {}), "members": [known[m["name"]] for m in found if m["name"] in known]}, indent=2) + "\n").encode("utf-8"))
 
+    def prepared(name: str) -> tuple[str, Future] | None:
+        """The model of the program whose turn is next, compiled while Blender works on the one before. A production keeps its own models."""
+        program = programs[name]
+        if run or not {"sprites", "still"} & set(wanted[name]):
+            return None
+        art = work / "art" / name if any(p.made for p in program.parts) else None
+        made = made_of(program, art)
+        return None if _stand(work / "sprites" / name, made, known.get(name)) else (made, beside.submit(compiled, program, art))
+
     record()
-    for member in chosen:
-        started = monotonic()
-        try:
-            about, files = make(member, work, blender=blender, comfy_url=comfy_url, before=known.get(member["name"]), kept=kept)
-            files = {name: _bytes(file, name, quality) for name, file in _placed(member, files).items()}
-        except (ValueError, OSError) as reason:
-            raise ValueError(f"{member['name']}: {reason}") from reason
-        if run:
-            run.record(member["name"], programs[member["name"]], about, files)
-        written = _deliver(root, files, known.get(member["name"], {}).get("files", []))
-        known[member["name"]] = {**about, "to": member["to"], "files": sorted(files), "written": written, "seconds": round(monotonic() - started, 1)}
-        record()
+    # One, so there is never more than one model waiting, and one Blender at a time as before.
+    with ThreadPoolExecutor(1) as beside:
+        ready = None
+        for member, after in zip(chosen, [*chosen[1:], None]):
+            started = monotonic()
+            coming = prepared(after["name"]) if after else None
+            try:
+                about, files = make(member, work, blender=blender, comfy_url=comfy_url, before=known.get(member["name"]), kept=kept, ready=ready)
+                files = {name: _bytes(file, name, quality) for name, file in _placed(member, files).items()}
+            except (ValueError, OSError) as reason:
+                raise ValueError(f"{member['name']}: {reason}") from reason
+            ready = coming
+            if run:
+                run.record(member["name"], programs[member["name"]], about, files)
+            written = _deliver(root, files, known.get(member["name"], {}).get("files", []))
+            known[member["name"]] = {**about, "to": member["to"], "files": sorted(files), "written": written, "seconds": round(monotonic() - started, 1)}
+            record()
     if run:
         run.art(programs, save=True)
         run.illustrate(comfy_url, record)
