@@ -266,6 +266,7 @@ python -m text2model_forge program preview --armour examples/asset-language/scul
 | `landmark PART NAME OUT UP FORWARD` | Corrects a measured joint, as fractions of the height: `shoulder`, `wrist`, `ankle`, `neck`, `hip` or `chest`. [A body on four legs](#a-body-on-four-legs) has `hip`, `shoulder`, `neck`, `head` and `tail`. |
 | `drape PART [strips] [waist UP] [hem UP]` | The long clothes of a sculpted body, such as a robe, a skirt or the tails of a coat, hang from its waist and swing, instead of bending with the legs. With `strips` only what hangs between the legs does, such as a loincloth. See [Long clothes](#long-clothes). |
 | `hands with fingers [wide SHARE] [firm]` | A sculpted figure gets hands with fingers that close around what it holds, in place of the fists it was drawn with. See [Hands that hold](#hands-that-hold). |
+| `carriage natural` | A body on two legs walks and runs out of the way it stands: weight over the foot that stands, feet that roll, arms that swing from the shoulder, and what a hand holds left in the hold it rests in. See [A walk out of the way it stands](#a-walk-out-of-the-way-it-stands). |
 | `pace even` | Every sheet shows its frames at an even pace. Without the line an action that plays once has its frames where the figure moves, see [Draw a program as game sprites](#draw-a-program-as-game-sprites). |
 | `stands on four legs` | The body is carried by four legs under a level trunk, see [A body on four legs](#a-body-on-four-legs). Every other program stands on two. |
 | `picture PART surface METRES "WORDS" [seed N]` | One material seen straight on, for ground or frames, that covers that many metres |
@@ -352,6 +353,25 @@ hands with fingers
 - The hands are those of a person. Claws and bare bones around a weapon become fingers with skin on them. Where that looks wrong, `without hands` keeps the drawn fists.
 
 A sculpted fighter has no cape, separate head or helmet, since the body is one surface. Without the line above its fists stay closed. What is still missing is in [the list of gaps](gaps.md). Check the result from several sides before you use it: the status stays `needs_review` whatever the command prints.
+
+#### A walk out of the way it stands
+
+The kit's first `march` and `run` were made for its own plate bodies. They take both hands to a place of their own in front of the belt and pump them from there, keep the knees bent, hold the body in the middle and tip each foot about its ankle. On a sculpted body with hands that hold this shows: the wrist bends to follow a weapon that left its hold, and the toes go under the floor. One line asks for the other walk:
+
+```text
+carriage natural
+```
+
+- It holds for the whole program, so one line in a file that a set includes gives it to all of it. `without carriage` leaves it out for one figure. Without the line a figure walks exactly as it did, and so does a body on four legs with it.
+- An arm swings from the shoulder as it hangs when the body stands, and its wrist stays as it is there. So a sword that is held upright is held upright on the march and tips a little with each step, and nothing is asked of a wrist that it does not do standing. An arm with a weapon swings less than an empty one, an arm with a shield hardly at all. Who runs holds his weapon still.
+- The arms keep their own line while the trunk leans, turns and rolls. So a shield stays upright on a body that runs bent forward, and a blade does not rock with the hips.
+- A hand is furthest back when its own foot lands, and its shoulder with it. In the first walk it was a quarter of a cycle away from that.
+- The body goes over the foot that stands, by a quarter of the way to it. The hip of the leg that swings drops, and the chest leans the other way.
+- The knee of the leg that stands is nearly straight. The first march sat 13 hundredths of a leg under its standing height, this one 6.
+- A foot lands on its heel, lies flat, and leaves over its ball. The ankle rises while the heel comes up, so the sole stays on the ground and not under it.
+- Steps are as long and as fast as before, so a game that moves a figure by its sheets needs no new speed.
+- A weapon in a `stance`, a pole in two hands and a bow are carried as that stance holds them, as before.
+- Blows, standing, being hit and falling are not changed.
 
 ### Real things from open libraries
 

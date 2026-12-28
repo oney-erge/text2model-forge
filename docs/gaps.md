@@ -631,6 +631,27 @@ Status is **Closed**, **Partly closed** or **Open**. "Seen" is what was observed
 - **Cause:** the checker reads an `ArticulationSpec` and a `MotionClip`. A sculpted figure (`embody.py`) writes its joints straight into the scene and has neither.
 - **Suggested:** hand the joints and the clip of a sculpted figure to `check` when its sheets are made, and put what it names under `faults` like the other measures. It reads joints only, so it does not take the place of the measures on held things ([G78](#g78-a-stout-figure-stood-in-its-own-shield)).
 
+### G80. A march took the weapon out of the hold it rests in
+
+**Status: Closed for the walk and the run of a body on two legs. Checked on the kit's bodies and on ten sculpted figures of one game, not yet on a whole game.**
+
+- **Seen:** the owner of a game found the hand of most walking figures buckled at the wrist, and the walk stiff. Standing, the same figures hold their weapons well.
+- **Cause:** `_stride` in `combat.py` sends both hands to one place in front of the belt (`hand` and `aim` of a `Stride`) and pumps them from there, whatever they hold. The weapon leaves the hold it rests in, and the wrist follows as far as it goes. Measured on a sculpted swordsman with hands that hold: twisted 36 degrees and bent 19 through the march, against 4 and 6 standing. The hands were also a quarter of a cycle away from the legs they swing against, the body stayed in the middle, the standing knee was bent 35 degrees and more, and a foot tipped about its ankle, so the toes of the kit's bodies went 3 to 4 cm under the floor.
+- **Tried and left out:** wider limits for the wrist between blows (the numbers got better, the pictures did not), carried things held where they rest while the arms pump (a stiff upper body), a weapon that follows the forearm the arm solver finds (the solver rolls the forearm, and a blade crossed the face), and arms that swing from the shoulder but lean with the trunk (a shield lay flat on a body that runs bent forward).
+- **Done:** `carriage natural` in a program. `Carriage` and `NATURAL` in `combat.py` say what the body does over the same steps: it goes over the foot that stands, the hips roll against the chest, a foot turns about its heel and then its ball (`_tipped`), and each arm swings from the shoulder as it rests (`Actor.swing`), so the wrist is the one of the standing figure. The arms keep their own line while the trunk leans, turns and rolls. A weapon in a stance and a bow are carried as before. Without the line nothing changes, and a body on four legs is not touched by it. Tests: `test_a_natural_walk_rolls_its_feet_on_the_ground_and_not_through_it`, `test_a_natural_walk_goes_over_the_foot_that_stands_and_swings_each_arm_against_its_leg`, `test_what_a_hand_holds_stays_in_its_hold_on_a_natural_walk`, `test_a_program_says_how_its_body_walks_and_keeps_saying_it`.
+- **Checked:** on three of the kit's bodies, march and run.
+
+  | Measured on the kit's knight, ogre and raider | First walk | `carriage natural` |
+  | --- | --- | --- |
+  | Lowest point of a sole | 27 to 44 mm under the floor | on it |
+  | The ball of the foot that carries the body moves, a frame | 18 to 54 mm | 0 to 7 mm |
+  | A hand against its own foot, as a correlation | 0.00 | -0.96 on the march, -0.72 in a run |
+  | The wrist turned from where it rests | 59 to 95 degrees | 0 |
+  | The body to each side of the middle | 0 | 2.6 to 5.1 cm on the march, 1.3 to 2.5 in a run |
+
+  On the sculpted swordsman the wrist of the weapon hand is where it is standing through the whole march. The 18 clips of the kit's bodies without the line come out byte for byte as before.
+- **Still open:** a wrist that is bent while the figure stands stays bent: the kit's fist holds a haft at 70 degrees to the forearm and a hand with fingers at 105, so every held weapon asks 30 degrees of the wrist at rest. The second hand on a pole is turned as far as a wrist goes. No measure says yet how far a wrist is bent in each movement of a figure, so a game finds this by eye.
+
 ## Running it
 
 ### G20. Setup of the small geometry model was undocumented

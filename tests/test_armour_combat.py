@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from text2model_forge.asset_language.biped import SLOTS, preview
+from text2model_forge.asset_language.folk import BUILDS, OGRE, PLATE
 from text2model_forge.asset_language.combat import AIMS, BACK, NECK, SCORES, STRIKES as NAMES, _aimed, body_frame, matrix, watching, within
 from text2model_forge.asset_language.syntax import parse, read
 from text2model_forge.asset_language.timing import _accessor, _unpack_glb
@@ -26,8 +27,8 @@ BODY = {
 }
 
 
-def program(name, *phases):
-    lines = [f'asset 1 {name} "A fighter"', *BODY[name]]
+def program(name, *phases, also=()):
+    lines = [f'asset 1 {name} "A fighter"', *also, *BODY[name]]
     lines += [f'phase p{i} {a} {t} {s} 1 "{a}"' for i, (a, t, s) in enumerate(phases)]
     return parse("\n".join(lines) + "\n")
 
@@ -124,6 +125,73 @@ def test_march_keeps_one_foot_down_and_its_stance_foot_still():
         held = contact[1:] & contact[:-1]
         assert np.abs(np.diff(foot[:, 2])[held]).max() < 0.012
     assert clip.points("body")[-1, 2] == pytest.approx(phase["end_z"], abs=1e-6)
+
+
+def _steady(clip, seconds):
+    """The frames of a walk between its first and its last cycle, where it is up to speed."""
+    (phase,) = clip.report["intervals"]
+    period = seconds / phase["cycles"]
+    return slice(clip.at(period), clip.at(seconds - period))
+
+
+def _soles(clip, build, steady):
+    """The ball and the heel of each foot, which are what stands on the ground."""
+    return {side: [clip.points("foot_" + side, (0, -build.ankle, at * build.leg))[steady] for at in (0.36, -0.12)] for side in ("left", "right")}
+
+
+NATURAL = [("knight", PLATE, "march", 5), ("ogre", OGRE, "march", 5), ("raider", BUILDS["scrap"], "march", 5), ("knight", PLATE, "run", 3), ("raider", BUILDS["scrap"], "run", 3)]
+
+
+@pytest.mark.parametrize(("name", "build", "action", "seconds"), NATURAL)
+def test_a_natural_walk_rolls_its_feet_on_the_ground_and_not_through_it(name, build, action, seconds):
+    first, clip = (Clip(program(name, (action, "body", seconds), also=also)) for also in ((), ("carriage natural",)))
+    # The kit's first walk tips a foot about its ankle, so its toes go under the floor.
+    assert min(point[:, 1].min() for points in _soles(first, build, _steady(first, seconds)).values() for point in points) < -0.02
+    soles = _soles(clip, build, _steady(clip, seconds))
+    assert min(point[:, 1].min() for points in soles.values() for point in points) > -1e-3
+    for ball, _ in soles.values():
+        down = ball[:, 1] < 1e-3
+        held = down[1:] & down[:-1]
+        # The ball that carries the body lies still while the heel behind it comes up.
+        assert held.sum() > 5 and np.abs(np.diff(ball[:, 2]))[held].max() < 8e-3
+    if action == "march":
+        low = np.minimum(*(np.minimum(*points)[:, 1] for points in soles.values()))
+        assert low.max() < 2e-3
+
+
+@pytest.mark.parametrize(("name", "build", "action", "seconds"), NATURAL)
+def test_a_natural_walk_goes_over_the_foot_that_stands_and_swings_each_arm_against_its_leg(name, build, action, seconds):
+    first, clip = (Clip(program(name, (action, "body", seconds), also=also)) for also in ((), ("carriage natural",)))
+    steady = _steady(clip, seconds)
+    body = clip.points("body")[steady]
+    ankles = {side: clip.points("foot_" + side)[steady] for side in ("left", "right")}
+    assert np.all(first.points("body")[:, 0] == 0)
+    # With the left foot alone on the ground the body is on the left of the middle, and so on the right.
+    alone = ankles["left"][:, 1] + 0.03 < ankles["right"][:, 1]
+    assert body[alone, 0].mean() > 0.006 and body[ankles["right"][:, 1] + 0.03 < ankles["left"][:, 1], 0].mean() < -0.006
+    for side in ("left", "right"):
+        hand = clip.points("hand_" + side)[steady]
+        # A hand is behind when its own foot is in front. In the first walk it is a quarter of a cycle away from that.
+        assert np.corrcoef(hand[:, 2] - body[:, 2], ankles[side][:, 2] - body[:, 2])[0, 1] < -0.6
+        was = _steady(first, seconds)
+        assert abs(np.corrcoef(first.points("hand_" + side)[was][:, 2] - first.points("body")[was][:, 2],
+                               first.points("foot_" + side)[was][:, 2] - first.points("body")[was][:, 2])[0, 1]) < 0.3
+
+
+@pytest.mark.parametrize(("name", "action"), [("knight", "march"), ("ogre", "march"), ("raider", "run")])
+def test_what_a_hand_holds_stays_in_its_hold_on_a_natural_walk(name, action):
+    first, clip = (Clip(program(name, (action, "body", 4), also=also)) for also in ((), ("carriage natural",)))
+
+    def wrists(c):
+        turned = [c.tracks[c.ids["hand_" + side], "rotation"] for side in ("left", "right")]
+        return max(np.degrees(2 * np.arccos(np.clip(np.abs(q @ q[0]), 0, 1))).max() for q in turned)
+
+    # The first walk takes the hands to a place of its own, and the wrists pay for it.
+    assert wrists(first) > 40 and wrists(clip) < 0.5
+    # It starts and ends as the body stands.
+    for joint in ("arm_right", "forearm_left"):
+        q = clip.tracks[clip.ids[joint], "rotation"]
+        assert abs(q[0] @ q[-1]) > 0.9999
 
 
 def test_leap_leaves_the_ground_and_a_bash_leads_with_the_shield():
@@ -231,6 +299,20 @@ def test_a_stance_that_cannot_be_held_is_explained():
         preview(parse(LANCER.format(stance="crane", weapon="axe")))
     with pytest.raises(ValueError, match="needs both hands"):
         preview(parse(LANCER.format(stance="ready", weapon="axe") + "part shield rigid_mounted body forearm_left round #2F62C9\n"))
+
+
+def test_a_program_says_how_its_body_walks_and_keeps_saying_it():
+    from text2model_forge.asset_language.syntax import expanded_source
+
+    source = program("knight", ("march", "body", 2), also=("carriage natural",))
+    assert source.carriage == "natural" and program("knight", ("march", "body", 2)).carriage is None
+    assert "carriage natural" in expanded_source(source).splitlines()
+    assert parse(expanded_source(source)).carriage == "natural"
+    with pytest.raises(ValueError, match="carriage"):
+        program("knight", ("march", "body", 2), also=("carriage upright",))
+    # A file that a whole set includes may say it, so a body on four legs is not refused. It walks as it did.
+    assert parse('asset 1 hound "Grey hound"\nkit armour\nstands on four legs\ncarriage natural\npart body skin - - plate #6F6A62\n'
+                 'sculpt body 1.0 "A grey hound" seed 3\npart head skin body neck visor #6F6A62\n').carriage == "natural"
 
 
 def test_a_program_can_write_its_own_attack():

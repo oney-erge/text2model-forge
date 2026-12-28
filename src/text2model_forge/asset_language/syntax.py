@@ -303,7 +303,7 @@ def _stands(tokens) -> int | None:
 
 
 SHARED = {"tone": _tone, "light": _light, "glow": _glow, "temper": _temper, "hands": _hands, "stands": _stands, "trail": _trail, "portrait": _portrait, "size": _size, "path": _path, "model": _model}
-ONCE = {"style", "setting", "dress", "called", "stance", "pace", "kit", "look", *SHARED}  # said once in a program
+ONCE = {"style", "setting", "dress", "called", "stance", "carriage", "pace", "kit", "look", *SHARED}  # said once in a program
 OWN = ONCE | {"camera", "drape"}  # and what a program says itself wins over a line it includes
 
 
@@ -729,7 +729,7 @@ def expanded_source(program: Program, *, sparse: bool = False) -> str:
     rows = [line("asset", program.version, program.asset, program.brief)]
     if program.reference_sha256:
         rows.append(line("reference", program.reference_sha256))
-    for name in ("kit", "look", "style", "setting", "dress", "called", "stance", "pace", "portrait"):
+    for name in ("kit", "look", "style", "setting", "dress", "called", "stance", "carriage", "pace", "portrait"):
         if value := getattr(program, name):
             rows.append(line(name, value))
     if m := program.model:
