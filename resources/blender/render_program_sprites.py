@@ -303,8 +303,12 @@ class Marks:
                 thing = thing.parent
             return colors[thing.name] if thing else (0.0, 0.0, 0.0)
 
+        self.worn = {}
         for thing in [o for o in figure.objects if o.type == "MESH"]:
             shape = thing.data
+            if not shape.materials:
+                shape.materials.append(None)
+            self.worn[shape] = list(shape.materials)
             marks = np.ones((len(shape.vertices), 4), np.float32)
             rig = next((m.object for m in thing.modifiers if m.type == "ARMATURE"), None)
             if rig:
@@ -318,7 +322,10 @@ class Marks:
             shape.attributes.new("mark", "FLOAT_COLOR", "POINT").data.foreach_set("color", marks.ravel())
 
     def show(self, on):
-        bpy.context.view_layer.material_override = self.paint if on else None
+        # On the shapes themselves: the override of the view layer does not reach the copies of a figure in Blender 4.5.
+        for shape, own in self.worn.items():
+            for i, paint in enumerate(own):
+                shape.materials[i] = self.paint if on else paint
         # These are shares and not colors for the eye.
         bpy.context.scene.view_settings.view_transform = "Raw" if on else "Standard"
 

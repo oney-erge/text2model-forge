@@ -524,6 +524,7 @@ hidden = 0.1                          # a held thing is hidden in a frame that s
 inside = 0.012                        # a point of a held thing is in the body when the body closes around it on every side and its skin is further away than this share of the figure's height; 0 asks nothing
 sunk = 0.05                           # a held thing is in the body in a frame in which more than this share of its points is; a shield that touches the arm it hangs on has a point or two there
 jump = 3.0                            # the largest step of a sheet is a jump when it is more than this many times the usual (median) step
+painted = 0.2                         # a mask is none when more than this share of the figure has a color there that is no mark and no mixture of two; right ones reach 0.07, wrong ones had 0.55 and more
 loose = 0.012                         # a part that touches the rest of the figure nowhere is named when it is more than this share of the picture; 167 figures of a game had 3 with such a part, and all 3 were faults
 alone = 0.16                          # the figure is elsewhere for one frame when more than this share of it agrees with neither neighbor although those two agree; quick blows of light weapons reach 0.15
 same = 0.25                           # two frames are equal when the step between them is at most this share of the usual step; the eye takes them for one picture that is held

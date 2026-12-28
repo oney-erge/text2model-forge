@@ -16,7 +16,7 @@ from PIL import Image, ImageChops, ImageStat
 
 from ..paths import as_written
 
-LIMITS = ("hidden", "sunk", "jump", "same", "loose", "alone")  # of [sprites] in the profile: from when on a measure is a sentence
+LIMITS = ("hidden", "sunk", "jump", "same", "painted", "loose", "alone")  # of [sprites] in the profile: from when on a measure is a sentence
 OFF = {"loose": "a part of the figure touches the rest of it nowhere in {}", "alone": "the figure is elsewhere in {} only"}
 SOLID = 128  # from this opacity on a pixel belongs to the figure. The soft rim around it does not join two pieces
 
@@ -96,6 +96,17 @@ def alone(frames: Sequence[Image.Image], loop: bool) -> list[float]:
     return found
 
 
+def painted(folder: Path, sheet: dict) -> float:
+    """The share of the figure whose mask is no mark. A mark is one color, none, or where two parts meet a mixture of both, so
+    its three shares add up to one or to nothing. The paint of the figure itself, for one, does not."""
+    with Image.open(folder / sheet["mask"]) as image:
+        mask = image.convert("RGB")
+    with Image.open(folder / sheet["file"]) as image:
+        inside = np.asarray(image.convert("RGBA").getchannel("A").resize(mask.size)) > 250
+    whole = np.asarray(mask, np.float32).sum(-1)[inside] / 255
+    return round(float(np.mean((whole > 1.15) | (whole > 0.15) & (whole < 0.85))), 4) if len(whole) else 0.0
+
+
 def frames_of(folder: Path, sheet: dict) -> list[Image.Image]:
     """The frames of a finished sheet, each on a picture of the same size with the feet at the same place."""
     cells = sheet["cells"]
@@ -119,7 +130,7 @@ def measure(folder: Path, sheets: Sequence[dict], settings) -> list[dict]:
     def one(sheet: dict) -> dict:
         frames = frames_of(folder, sheet)
         return {**{key: value for key, value in sheet.items() if key != "seen"}, **measured(frames, sheet["loop"], same),
-                "loose": loose(frames), "alone": alone(frames, sheet["loop"]), **({"seen": sheet["seen"]} if "seen" in sheet else {})}
+                "loose": loose(frames), "alone": alone(frames, sheet["loop"]), **({"painted": painted(folder, sheet)} if "mask" in sheet else {}), **({"seen": sheet["seen"]} if "seen" in sheet else {})}
 
     # Pillow and SciPy let go of the interpreter while they work.
     with ThreadPoolExecutor() as pool:
@@ -158,7 +169,7 @@ def _rows(frames: Sequence[int]) -> str:
 def found(sheets: Sequence[dict], settings) -> list[tuple[str, dict, int]]:
     """What a person should look at before a figure goes into a game: a plain sentence, and the sheet and the frame that show
     it worst. One sentence names every direction that shows the same fault of a sheet."""
-    hidden, sunk, jump, same, *off = (settings.get(f"sprites.{name}") for name in LIMITS)
+    hidden, sunk, jump, same, unmarked, *off = (settings.get(f"sprites.{name}") for name in LIMITS)
     told: dict[tuple, list[tuple]] = {}
     for sheet in sheets:
         said = []  # a sentence, the frame it is about and how bad that is
@@ -179,6 +190,8 @@ def found(sheets: Sequence[dict], settings) -> list[tuple[str, dict, int]]:
                 said.append((f"the {part['part']} is in the body in {_rows(under)}, up to {100 * part['inside'][worst]:.0f} of 100 of its points", worst, 0.0))
         if sheet.get("streak") == 0:
             said.append(("no frame shows the streak of the blade", sheet.get("contact") or 0, 0.0))
+        if sheet.get("painted", 0.0) > unmarked:
+            said.append(("the mask shows paint and no marks", 0, 0.0))
         if sheet["largest_step"] > jump:
             said.append((f"the figure jumps into frame {sheet['largest_step_at']}", sheet["largest_step_at"], sheet["largest_step"]))
         if sheet["equal_frames"] > 1:
