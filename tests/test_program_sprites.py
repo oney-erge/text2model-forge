@@ -186,6 +186,19 @@ def test_a_sheet_says_what_is_loose_and_what_is_elsewhere_for_one_frame():
     assert sheet_facts.alone(jerk[2:], False) == [0.0] * 3 and sheet_facts.alone(jerk[2:], True) == [1.0, 0.0, 0.0]
 
 
+def test_a_mask_of_paint_is_told_from_one_of_marks(tmp_path):
+    """One Blender showed every figure in its own paint where its marks belong, and nothing said so."""
+    solid, half = Image.new("RGBA", (40, 40), (90, 90, 200, 255)), Image.new("RGB", (40, 40), (255, 0, 0))
+    solid.save(tmp_path / "sheet.png")
+    ImageDraw.Draw(half).rectangle((20, 0, 39, 39), fill=(0, 0, 255))
+    ImageDraw.Draw(half).line((20, 0, 20, 39), fill=(120, 0, 135))  # where two parts meet
+    half.resize((20, 20)).save(tmp_path / "marks.png")
+    solid.convert("RGB").point(lambda value: value // 2).resize((20, 20)).save(tmp_path / "paint.png")
+    facts = {"file": "sheet.png"}
+    assert sheet_facts.painted(tmp_path, {**facts, "mask": "marks.png"}) == 0.0
+    assert sheet_facts.painted(tmp_path, {**facts, "mask": "paint.png"}) == 1.0
+
+
 def test_what_fails_is_said_in_sentences():
     settings = resolve_settings()
     assert sheet_facts.shares([40, 20, 3, 0], 48) == {"most": 0.833, "share": [1.0, 0.5, 0.075, 0.0]}

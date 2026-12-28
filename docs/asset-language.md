@@ -569,6 +569,7 @@ From schema 4 on every sheet says what was measured on it, for every figure and 
 | `equal_frames` | How many frames in a row are equal. Two frames are equal when the step between them is at most a quarter of the usual one (`sprites.same`). It is 1 when none repeats. |
 | `loose` | For each frame, the share of the figure that touches the rest of it nowhere. A shield that floats before the arm is such a part, and so is a foot whose leg is hidden. |
 | `alone` | For each frame, the share of the figure that is elsewhere in this frame only, while the frames before and after it agree. A limb that turns over for one frame shows here and not in `largest_step`. |
+| `painted` | Only with a `mask` line: the share of the figure whose mask is no mark. The three shares of a mark add up to one or to nothing. |
 | `seen` | One entry for each part that is held or mounted (`rigid_held`, `rigid_mounted`), with `part`, `share`, `most` and `inside`. `share` has a number for each frame: how much of the part the rest of the figure leaves uncovered, beside the frame of this sheet and direction that shows most of it. `most` is what that best frame shows, as a share of the points that were asked. `inside` has a number for each frame as well: the share of the points that lie in the body. It is the same from every direction. |
 
 `faults`, at the top of the file, says in sentences what a person should look at. A sentence names every direction that shows the same fault of a sheet:
@@ -581,9 +582,10 @@ idle, north and northeast: the shield is never seen
 walk, west: a part of the figure touches the rest of it nowhere in frame 3, up to 2 of 100 pixels
 attack, all directions: the shield is in the body in frames 2 to 9, up to 19 of 100 of its points
 all sheets: the hand closes on nothing, no part of the weapon is where it is held; give its sculpt line another grip
+idle, all directions: the mask shows paint and no marks
 ```
 
-A part is hidden in a frame that shows less than a tenth of its best frame (`sprites.hidden`), and a step is a jump when it is more than three usual ones (`sprites.jump`). A loose part is named from 1.2 in 100 pixels on (`sprites.loose`), a frame of its own from 16 in 100 (`sprites.alone`). These sentences stop nothing. The status stays `needs_review`, `pack.json` keeps the sentences of every figure and the summary of a build counts them. A weapon that goes down in front of a body seen from behind is hidden by that body. The forge says so, and the cure is the arc of the blow in the program. A build shows the frames that these sentences are about on the pages `faults_1.jpg` and so on in the folder `look` of its work folder: the frame before, the frame and the one after it, from the direction where it is worst.
+A part is hidden in a frame that shows less than a tenth of its best frame (`sprites.hidden`), and a step is a jump when it is more than three usual ones (`sprites.jump`). A loose part is named from 1.2 in 100 pixels on (`sprites.loose`), a frame of its own from 16 in 100 (`sprites.alone`). A mask is none when more than 20 in 100 of it is no mark (`sprites.painted`). These sentences stop nothing. The status stays `needs_review`, `pack.json` keeps the sentences of every figure and the summary of a build counts them. A weapon that goes down in front of a body seen from behind is hidden by that body. The forge says so, and the cure is the arc of the blow in the program. A build shows the frames that these sentences are about on the pages `faults_1.jpg` and so on in the folder `look` of its work folder: the frame before, the frame and the one after it, from the direction where it is worst.
 
 Measuring needs the finished sheets and not Blender. When a limit or a measure of the forge changes, a build measures the sheets it has (`measured_from`) and renders none of them again.
 

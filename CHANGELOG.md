@@ -40,6 +40,11 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Fixed
 
+- **Masks were pictures of the figure in Blender 4.5.** The render program showed its marks with the material override of the
+  view layer, which does not reach the copies of a figure there, so every mask was the figure in its own paint. It now puts the
+  marks on the shapes themselves. In Blender 5.1 all 57 masks of a fighter come out pixel for pixel as before; 4.5 has not been
+  run with it yet. Each sheet with a mask also says how much of it is no mark (`painted`), and from 20 in 100 on that is a
+  sentence under `faults` (`sprites.painted`): right masks reach 7 in 100, the wrong ones had 55 and more.
 - **Hands with fingers turned every weapon away from its stroke.** What a wrist could not do, the weapon gave, in a blow as much
   as at rest: on 202 figures of a game the weapon was more than 20 degrees off the line its stroke asked for at the worst moment,
   38 degrees in the middle. In a blow the weapon keeps the line of its stroke now and its shaft leans in the fist instead
