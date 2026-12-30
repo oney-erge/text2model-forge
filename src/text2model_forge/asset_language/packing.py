@@ -199,6 +199,19 @@ def _tones(part, paints: list) -> dict:
     return {"meant": [round(float(c), 4) for c in linear(meant)], "average": [round(float(c), 4) for c in np.concatenate(seen).mean(0)]}
 
 
+def _heights(folder: Path, scan: dict) -> dict:
+    """Which part of the range from 0 to 1 a scanned height map fills: what only a hundredth of it lies under, its mean, and what only a
+    hundredth lies over. One cliff goes from 0.72 to 0.91. A game that takes it for the whole range gets a flat wall of the wrong brightness."""
+    if scan["use"] != "surface" or "height" not in scan["files"]:
+        return {}
+    with Image.open(folder / scan["files"]["height"]) as opened:
+        whole = 255 if opened.mode in ("L", "LA", "RGB", "RGBA") else 65535
+        values = np.asarray(opened, float) / whole
+    values = values if values.ndim == 2 else values[..., 0]
+    low, high = np.percentile(values, (1, 99))
+    return {"heights": [round(float(n), 4) for n in (low, values.mean(), high)]}
+
+
 def _scans(program: Program, art: Path) -> dict:
     """The scanned surfaces, skies and lands of a program under the names of their parts, and one file that says what they are and who made them."""
     from .library import brought
@@ -210,7 +223,7 @@ def _scans(program: Program, art: Path) -> dict:
         scan = brought(art / part.id)
         own = {} if part.solid else {role: f"{part.id}_{file}" if role != "sky" else f"{part.id}.hdr" for role, file in scan["files"].items()}
         files |= {own[role]: (art / part.id / file).read_bytes() for role, file in scan["files"].items() if role in own}
-        about.append({"part": part.id, **{key: scan[key] for key in ("use", "source", "title", "library", "authors", "licence", "page", "metres", "normal", "points", "lowest", "highest", "boxes") if key in scan}, **_tones(part, _paints(art / part.id, scan)), "files": own})
+        about.append({"part": part.id, **{key: scan[key] for key in ("use", "source", "title", "library", "authors", "licence", "page", "metres", "normal", "points", "lowest", "highest", "boxes") if key in scan}, **_tones(part, _paints(art / part.id, scan)), **_heights(art / part.id, scan), "files": own})
     return files | {"scans.json": {"schema_version": 1, "asset": program.asset, "revision": program.revision, "scans": about}}
 
 
