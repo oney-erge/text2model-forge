@@ -21,6 +21,7 @@ reader in a game is always the one that knows the files beside it.
 from __future__ import annotations
 
 import hashlib
+import io
 from importlib.util import find_spec
 import json
 import os
@@ -31,6 +32,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from time import monotonic
 
+import numpy as np
 from PIL import Image
 
 from ..paths import as_written, resource_root
@@ -164,6 +166,39 @@ def _sources(report: dict) -> dict:
     }
 
 
+def _paints(folder: Path, scan: dict) -> list:
+    """The pictures that give a scan its colour. A plant has the colour of its leaves, which are cut out of a picture, and not that of its stem."""
+    if scan["use"] == "surface":
+        return [folder / scan["files"]["color"]]
+    if scan["use"] != "object":
+        return []
+    from .library import thing
+
+    doc, blob = thing(folder)
+    materials = doc.get("materials", [])
+    materials = [material for material in materials if material.get("alphaMode") == "MASK"] or materials
+    entries = [material.get("pbrMetallicRoughness", {}).get("baseColorTexture") for material in materials]
+    views = [doc["bufferViews"][doc["images"][number]["bufferView"]] for number in sorted({doc["textures"][entry["index"]]["source"] for entry in entries if entry})]
+    return [io.BytesIO(blob[view.get("byteOffset", 0):view.get("byteOffset", 0) + view["byteLength"]]) for view in views]
+
+
+def _tones(part, paints: list) -> dict:
+    """The colour a part is meant to have and the one its scan has on average, both in linear light. A meadow is green from afar because
+    of its grass, which no scan of the soil shows, so the game needs the first for what lies too far away to grow anything on. And plants
+    that were scanned in different light only stand in one meadow when the game brings each of them to its own colour."""
+    linear = lambda colour: np.where(colour <= 0.04045, colour / 12.92, ((colour + 0.055) / 1.055) ** 2.4)
+    seen = []
+    for paint in paints:
+        with Image.open(paint) as opened:
+            # Smaller by a mean that leaves out what is cut away.
+            small = np.asarray(opened.convert("RGBA").resize([max(side // 4, 1) for side in opened.size], Image.Resampling.BOX), float) / 255
+        seen.append(linear(small[small[..., 3] > 0.5][:, :3]))
+    if not sum(map(len, seen)):
+        return {}
+    meant = np.array([int(part.paint[i:i + 2], 16) for i in (1, 3, 5)]) / 255
+    return {"meant": [round(float(c), 4) for c in linear(meant)], "average": [round(float(c), 4) for c in np.concatenate(seen).mean(0)]}
+
+
 def _scans(program: Program, art: Path) -> dict:
     """The scanned surfaces, skies and lands of a program under the names of their parts, and one file that says what they are and who made them."""
     from .library import brought
@@ -175,7 +210,7 @@ def _scans(program: Program, art: Path) -> dict:
         scan = brought(art / part.id)
         own = {} if part.solid else {role: f"{part.id}_{file}" if role != "sky" else f"{part.id}.hdr" for role, file in scan["files"].items()}
         files |= {own[role]: (art / part.id / file).read_bytes() for role, file in scan["files"].items() if role in own}
-        about.append({"part": part.id, **{key: scan[key] for key in ("use", "source", "title", "library", "authors", "licence", "page", "metres", "normal", "points", "lowest", "highest", "boxes") if key in scan}, "files": own})
+        about.append({"part": part.id, **{key: scan[key] for key in ("use", "source", "title", "library", "authors", "licence", "page", "metres", "normal", "points", "lowest", "highest", "boxes") if key in scan}, **_tones(part, _paints(art / part.id, scan)), "files": own})
     return files | {"scans.json": {"schema_version": 1, "asset": program.asset, "revision": program.revision, "scans": about}}
 
 

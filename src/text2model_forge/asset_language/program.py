@@ -116,16 +116,18 @@ class Strewn(StrictModel):
     """Many of one thing on a measured land, where one of its maps says that they belong. The program needs only the name of the thing."""
 
     thing: Id
-    on: Literal["ground", "rock", "loose", "wet", "water", "hollow", "ridge"] = Field(
-        description="The map that says where. ground is what neither rock, loose stones, wet ground nor water covers")
-    each: Annotated[StrictFloat, Field(ge=1, le=1e8, allow_inf_nan=False)] = Field(description="Square metres for one of them, where the map is full")
+    on: Literal["ground", "rock", "loose", "wet", "water", "hollow", "ridge", "shade", "open"] = Field(
+        description="The map that says where. ground is what neither rock, loose stones, wet ground nor water covers. shade is what lies under the things that the lines before give shades, and open is the ground outside of it")
+    each: Annotated[StrictFloat, Field(ge=0.01, le=1e8, allow_inf_nan=False)] = Field(description="Square metres for one of them, where the map is full")
     smallest: Annotated[StrictFloat, Field(ge=0.05, le=20, allow_inf_nan=False)] = Field(1.0, description="Times its own size")
     largest: Annotated[StrictFloat, Field(ge=0.05, le=20, allow_inf_nan=False)] = 1.0
     sunk: Annotated[StrictFloat, Field(ge=0, le=0.9, allow_inf_nan=False)] = Field(0.0, description="How much of its height is in the ground")
     leans: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] = Field(0.0, description="0 stands upright like a tree, 1 lies on the slope like a stone")
-    groups: Annotated[StrictFloat, Field(ge=10, le=5000, allow_inf_nan=False)] | None = Field(None, description="Metres. They stand in groups about this wide, with open places between them")
+    groups: Annotated[StrictFloat, Field(ge=1, le=5000, allow_inf_nan=False)] | None = Field(None, description="Metres. They stand in groups about this wide, with open places between them")
     above: Annotated[StrictFloat, Field(ge=-500, le=9000, allow_inf_nan=False)] | None = Field(None, description="Metres over the sea from which there are any")
     below: Annotated[StrictFloat, Field(ge=-500, le=9000, allow_inf_nan=False)] | None = Field(None, description="Metres over the sea up to which there are any, such as the line of the trees")
+    shades: Annotated[StrictFloat, Field(gt=0, le=50, allow_inf_nan=False)] | None = Field(None, description="Metres from its foot, at its own size, that lie under it. All of them together make the map shade")
+    near: Annotated[StrictFloat, Field(ge=1, le=5000, allow_inf_nan=False)] | None = Field(None, description="Metres. It is not set one by one. The engine gets the line and grows it this far around the eye")
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
@@ -137,6 +139,10 @@ class Strewn(StrictModel):
             raise ValueError("the smallest is larger than the largest")
         if self.above is not None and self.below is not None and self.above >= self.below:
             raise ValueError("nothing is above the one height and below the other")
+        if self.near is None and (self.each < 1 or (self.groups or 10) < 10):
+            raise ValueError("what is closer together than a square metre, or in groups of less than ten metres, needs near. Then the engine grows it around the eye")
+        if self.near is not None and self.shades is not None:
+            raise ValueError("what grows around the eye is on no map, so it shades nothing")
         return self
 
 
@@ -152,7 +158,7 @@ class Scan(StrictModel):
     piece: Annotated[int, Field(ge=1, le=64, strict=True)] | None = Field(None, description="Which one, where the library keeps several things in one file")
     squares: Annotated[int, Field(ge=1, le=32, strict=True)] | None = Field(
         None, description="A land comes as models too, cut into this many squares along a side. An engine loads and hides each on its own")
-    strewn: list[Strewn] = Field(default_factory=list, max_length=32, description="What stands and lies on a land")
+    strewn: list[Strewn] = Field(default_factory=list, max_length=64, description="What stands and lies on a land")
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
@@ -172,11 +178,13 @@ class Scan(StrictModel):
             raise ValueError("only a land is larger than 100 metres")
         if self.use != "land" and self.strewn:
             raise ValueError("things are strewn on a land")
-        if len({(s.thing, s.on) for s in self.strewn}) < len(self.strewn):
+        if len({(s.thing, s.on, s.near is None) for s in self.strewn}) < len(self.strewn):
             raise ValueError("strew a thing once on each map")
-        for s in self.strewn:
-            if self.size**2 / s.each > MOST:
-                raise ValueError(f"one {s.thing} on {s.each:g} square metres is too many to set one by one on this land. Give at least {self.size**2 / MOST:.0f}, and leave small things to the engine, which grows them around the camera")
+        for i, s in enumerate(self.strewn):
+            if s.near is None and self.size**2 / s.each > MOST:
+                raise ValueError(f"one {s.thing} on {s.each:g} square metres is too many to set one by one on this land. Give at least {self.size**2 / MOST:.0f}, or near and the metres around the eye in which the engine grows them")
+            if s.on in ("shade", "open") and not any(before.shades for before in self.strewn[:i]):
+                raise ValueError(f"no line before that of {s.thing} says how far something shades the ground")
         return self
 
 

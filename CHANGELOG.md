@@ -17,6 +17,11 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **`strew ... shades METRES`** makes one more map of a measured land, `shade`: the ground under what stands there, for a forest floor
+  and what grows on it. **`strew ... near METRES`** hands a line on to the engine as a rule, for grass and small stones that are
+  too many to be set one by one. Lands without these words come out as before.
+- **`scans.json` says which colour a scan is meant to have and which it has on average**, for surfaces and objects, both in linear
+  light. A game can bring grounds and plants that were scanned in different light to one meadow.
 - **A build of several programs compiles the next model while Blender renders the one before.** The card no longer waits for
   the processor between two figures. On a batch of finished fighters the compile was 17 of 55 to 75 seconds a figure. There is
   still one Blender at a time, and every file comes out the same.
