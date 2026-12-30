@@ -172,6 +172,13 @@ def test_a_pack_delivers_models_and_scans_with_their_credits(shelf, tmp_path, mo
     credits = json.loads((tmp_path / "game/scans.json").read_text())["scans"]
     assert {c["part"]: sorted(c["files"]) for c in credits} == {"ground": ["color", "height", "normal", "orm"], "stone": [], "moss": ["color", "normal", "orm"]}
     assert all(c["authors"] and c["licence"] == "CC0-1.0" and c["page"].startswith("https://") for c in credits)
+    tones = {c["part"]: (c["meant"], c["average"]) for c in credits if "meant" in c}
+    assert set(tones) == {"ground", "stone", "moss"} and tones["moss"][0] == [0.0685, 0.0723, 0.0578] and all(0 < share < 1 for _, average in tones.values() for share in average)
+    # A height map fills only a part of its range, and which one stands beside it.
+    with Image.open(tmp_path / "game/ground_height.png") as opened:
+        values = np.asarray(opened, float) / (255 if opened.mode == "L" else 65535)
+    heights = {c["part"]: c["heights"] for c in credits if "heights" in c}
+    assert set(heights) == {"ground"} and heights["ground"] == pytest.approx([values.min(), values.mean(), values.max()], abs=0.02)
     names = {path.name for path in (tmp_path / "game").iterdir()}
     assert {"stone.glb", "model.json", "scans.json", "ground_color.jpg", "moss_orm.jpg"} <= names
     index = json.loads((tmp_path / "work/pack.json").read_text())["members"][0]

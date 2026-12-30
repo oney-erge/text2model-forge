@@ -275,8 +275,34 @@ def test_things_stand_where_the_maps_say(survey, tmp_path):
     assert (counts[0] == 0).mean() > 0.15 > (counts[1][:, :6] == 0).mean()
 
 
+def test_the_ground_under_trees_is_a_map_and_small_things_stay_a_rule(survey, tmp_path):
+    asked = parse(STREWN.replace("smallest 0.8 below 1040.0", "smallest 0.8 shades 4.0") + "strew valley fern on shade each 0.6 largest 1.5 groups 4 near 40\nstrew valley stump on shade each 900\nstrew valley bush on open each 40\n")
+    assert parse(expanded_source(asked)).revision == asked.revision
+    made = library.bring(asked.parts[0], tmp_path / "valley", survey.settings)
+    boulders, firs, _, fern, stumps, bushes = json.loads((tmp_path / "valley" / made["files"]["strewn"]).read_text(encoding="utf-8"))
+    # The rule goes on as it was asked, and nothing of it is counted or set.
+    assert fern == {"thing": "fern", "on": "shade", "each": 0.6, "smallest": 1.0, "largest": 1.5, "sunk": 0.0, "leans": 0.0, "groups": 4.0, "near": 40.0}
+    assert made["strewn"][3] == {"thing": "fern", "on": "shade", "near": 40.0}
+    shade = np.asarray(Image.open(tmp_path / "valley" / made["files"]["shade"])) / 255
+    assert set(made["files"]) == {"height", "waters", "strewn", "shade", *land.SIGNS} and made["share"]["shade"] == pytest.approx(shade.mean(), abs=2e-3)
+
+    def at(spots):
+        return shade[np.rint((504 - spots[:, 1]) / 2).astype(int), np.rint((spots[:, 0] + 504) / 2).astype(int)]
+
+    # A fir covers 50 square metres, less when it is small. Under it is shade, and on the wall, where none stands, there is none.
+    trees, stones = np.array(firs["at"]), np.array(boulders["at"])
+    assert at(trees).min() > 0.5 and at(stones[stones[:, 0] > 230]).max() < 0.02
+    covered = [ndimage.maximum_filter(np.asarray(Image.open(tmp_path / "valley" / made["files"][name])), 9) > 0 for name in ("rock", "loose", "wet", "water")]
+    assert -np.log(1 - np.minimum(shade, 0.99)[~np.any(covered, axis=0)]).mean() == pytest.approx(np.pi * 16 * 0.807 / 50, rel=0.1)
+    assert len(stumps["at"]) > 50 and at(np.array(stumps["at"])).min() > 0
+    assert at(np.array(bushes["at"])).mean() < 0.6 * shade[~np.any(covered, axis=0)].mean()
+    # A land without the word has no such map, and its firs stand where they stand with it.
+    plain = library.bring(parse(STREWN.replace(" below 1040.0", "")).parts[0], tmp_path / "plain", survey.settings)
+    assert "shade" not in plain["files"] and json.loads((tmp_path / "plain/strewn.json").read_text(encoding="utf-8"))[:2] == [boulders, firs]
+
+
 def test_a_line_that_strews_nonsense_is_refused():
-    for wrong, why in (("fir on ground", "expected strew"), ("fir on moss each 50", "ground"), ("fir on ground each 0.1", "greater than"), ("fir on ground each 50 smallest 2", "larger than the largest"),
+    for wrong, why in (("fir on ground", "expected strew"), ("fir on moss each 50", "ground"), ("fir on ground each 0.001", "greater than"), ("fir on ground each 0.5", "needs near"), ("fir on ground each 50 groups 5", "needs near"), ("fir on shade each 50", "no line before"), ("fir on ground each 1 shades 2 near 30", "shades nothing"), ("fir on ground each 50 smallest 2", "larger than the largest"),
                        ("fir on ground each 50 above 900 below 800", "nothing is above"), ("fir on rock each 100", "once on each map"), ("fir on ground each 50 tall 3", "unknown option")):
         with pytest.raises(ValueError, match=why):
             parse(STREWN.replace("strew valley boulder on rock", "strew valley fir on rock") + f"strew valley {wrong}\n")

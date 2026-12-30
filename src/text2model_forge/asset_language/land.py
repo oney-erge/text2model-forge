@@ -14,6 +14,7 @@ With `squares` the land also comes as models, for an engine that has no other wa
 one origin: the middle of the land at the height of the sea. Put at one place they fit together, with the water in them.
 
 `strewn.json` says where the trees and the stones are that a program strews on its land, with the ground under each of them.
+The map `shade` says how much of a place lies under them. What a program wants only `near` the eye stands there as a rule.
 """
 
 from __future__ import annotations
@@ -246,15 +247,27 @@ def signs(ground: np.ndarray, side: float, at: dict) -> dict[str, np.ndarray]:
     return {"rock": rock, "loose": loose, "hollow": _band(-rise, 0, at["high"]), "ridge": _band(rise, 0, at["high"])}
 
 
+def _under(places: np.ndarray, times: np.ndarray, reach: float, side: float, count: int) -> np.ndarray:
+    """How often each place of the land lies under one of these things: once below a single one, more where they stand close."""
+    step, over = side / (count - 1), np.zeros((count, count), np.float32)
+    row, column = np.rint((side / 2 - places[:, 1]) / step).astype(int), np.rint((places[:, 0] + side / 2) / step).astype(int)
+    np.add.at(over, (row, column), np.float32(math.pi) * (reach * times / step) ** 2)
+    return ndimage.gaussian_filter(over, reach / 2 / step)
+
+
 def strew(kinds: list[Strewn], ground: np.ndarray, found: dict[str, np.ndarray], side: float, at: dict) -> list[dict]:
     """Where each of them is: metres to the east and to the north, height of the ground, degrees around, times its size, and for those that
     lean how far the top goes to the east and to the north for each metre up.
 
     The land is cut into as many cells as there could be of a thing. One is tried in each, and the map says how often it stays.
-    So they are nowhere even, never in each other, and as many as the program asks. What comes first in the program has its place first."""
-    step, made, taken = side / (len(ground) - 1), [], np.empty((0, 2))
+    So they are nowhere even, never in each other, and as many as the program asks. What comes first in the program has its place first.
+    What throws a shade is added to `found` as the map of that name, for the lines after it and for the engine."""
+    step, made, taken, over = side / (len(ground) - 1), [], np.empty((0, 2)), 0.0
     down, right = np.gradient(ground, step) if any(kind.leans for kind in kinds) else (None, None)
     for kind in kinds:
+        if kind.near is not None:
+            made.append(kind.model_dump())
+            continue
         # Its own chance, so that a new line does not move what the others have.
         chance = np.random.default_rng(int.from_bytes(hashlib.sha256(f"{kind.thing} {kind.on}".encode()).digest()[:8], "big"))
         cells = max(1, round(side / math.sqrt(kind.each)))
@@ -265,8 +278,8 @@ def strew(kinds: list[Strewn], ground: np.ndarray, found: dict[str, np.ndarray],
             return ndimage.map_coordinates(picture, spots, order=1, mode="nearest")
 
         height, share = there(ground), np.ones(cells**2, np.float32)
-        if kind.on == "ground":
-            for name in ("rock", "loose", "wet"):
+        if kind.on in ("ground", "open"):
+            for name in ("rock", "loose", "wet", *(["shade"] if kind.on == "open" else [])):
                 share *= 1 - there(found[name])
         else:
             share *= there(found[kind.on])
@@ -290,6 +303,9 @@ def strew(kinds: list[Strewn], ground: np.ndarray, found: dict[str, np.ndarray],
         exact = np.array([100, 100, 100, 1, 1000, 1000, 1000][:len(about)])
         made.append({"thing": kind.thing, "on": kind.on, "sunk": kind.sunk, "at": (np.rint(np.stack(about, 1)[stay].astype(float) * exact) / exact).tolist()})
         taken = np.vstack([taken, places[stay]])
+        if kind.shades is not None:
+            over = over + _under(places[stay], times[stay], kind.shades, side, len(ground))
+            found["shade"] = 1 - np.exp(-over)
     return made
 
 
@@ -393,7 +409,7 @@ def _look(ground: np.ndarray, found: dict[str, np.ndarray], side: float, strewn:
     for name, colour in {"wet": (0.25, 0.45, 0.25), "loose": (0.72, 0.66, 0.55), "rock": (0.60, 0.59, 0.60), "water": (0.15, 0.40, 0.65)}.items():
         paint += found[name][..., None] * (np.array(colour) - paint)
     for kind in strewn:
-        if kind["at"]:
+        if kind.get("at"):
             east, north = np.array([spot[:2] for spot in kind["at"]]).T / side
             paint[np.rint((0.5 - north) * (len(ground) - 1)).astype(int), np.rint((east + 0.5) * (len(ground) - 1)).astype(int)] *= 0.45
     return Image.fromarray((np.clip(paint * (0.25 + 0.95 * light[..., None]), 0, 1) * 255).astype(np.uint8))
@@ -408,13 +424,14 @@ def lay(files: list[Path], centre, side: float, out: Path, settings: ResolvedSet
     found["wet"] = np.maximum(wet * (1 - found["rock"]), found["water"])
     lowest, highest = float(ground.min()), float(ground.max())
     Image.fromarray(np.round((ground - lowest) / max(highest - lowest, 1e-6) * 65535).astype(np.uint16)).save(out / "height.png")
-    for name in SIGNS:
-        Image.fromarray(np.round(found[name] * 255).astype(np.uint8)).save(out / f"{name}.png")
     (out / "waters.json").write_text(json.dumps(lines) + "\n", encoding="utf-8")
     boxes = {**squares(ground, side, cut, out), **surfaces(lines, still, side, out)} if cut else {}
     strewn = strew(kinds, ground, found, side, at)
+    maps = [name for name in (*SIGNS, "shade") if name in found]
+    for name in maps:
+        Image.fromarray(np.round(found[name] * 255).astype(np.uint8)).save(out / f"{name}.png")
     if strewn:
         (out / "strewn.json").write_text(json.dumps(strewn, separators=(",", ":")) + "\n", encoding="utf-8")
     _look(ground, found, side, strewn).save(out / "look.jpg", quality=92)
-    return {"files": {"height": "height.png", **{name: f"{name}.png" for name in SIGNS}, "waters": "waters.json", **({"strewn": "strewn.json"} if strewn else {}), **{name: f"{name}.glb" for name in boxes}}, "points": len(ground), "lowest": round(lowest, 2), "highest": round(highest, 2),
-            "share": {name: round(float(found[name].mean()), 3) for name in SIGNS}, "rivers": len(lines["rivers"]), "lakes": len(lines["lakes"]), **({"strewn": [{"thing": kind["thing"], "on": kind["on"], "count": len(kind["at"])} for kind in strewn]} if strewn else {}), **({"boxes": {f"{name}.glb": box for name, box in boxes.items()}} if boxes else {})}
+    return {"files": {"height": "height.png", **{name: f"{name}.png" for name in maps}, "waters": "waters.json", **({"strewn": "strewn.json"} if strewn else {}), **{name: f"{name}.glb" for name in boxes}}, "points": len(ground), "lowest": round(lowest, 2), "highest": round(highest, 2),
+            "share": {name: round(float(found[name].mean()), 3) for name in maps}, "rivers": len(lines["rivers"]), "lakes": len(lines["lakes"]), **({"strewn": [{"thing": kind["thing"], "on": kind["on"], **({"count": len(kind["at"])} if "at" in kind else {"near": kind["near"]})} for kind in strewn]} if strewn else {}), **({"boxes": {f"{name}.glb": box for name, box in boxes.items()}} if boxes else {})}

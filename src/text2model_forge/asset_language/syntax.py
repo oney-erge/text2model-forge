@@ -114,12 +114,12 @@ def _scan(tokens) -> tuple[str, Scan]:
     return part, Scan(use=use, source=source, **_options(options, ("size", "piece", "squares")))
 
 
-STREWN = ("on", "each", "smallest", "largest", "sunk", "leans", "groups", "above", "below")
+STREWN = ("on", "each", "smallest", "largest", "sunk", "leans", "groups", "above", "below", "shades", "near")
 
 
 def _strew(tokens) -> tuple[str, Strewn]:
     if len(tokens) < 2 or not {"on", "each"} <= set(tokens[2::2]):
-        raise ValueError("expected strew LAND THING on MAP each SQUARE_METRES [smallest TIMES] [largest TIMES] [sunk SHARE] [leans SHARE] [groups METRES] [above METRES] [below METRES]")
+        raise ValueError("expected strew LAND THING on MAP each SQUARE_METRES [smallest TIMES] [largest TIMES] [sunk SHARE] [leans SHARE] [groups METRES] [above METRES] [below METRES] [shades METRES] [near METRES]")
     part, thing, *options = tokens
     return part, Strewn(thing=thing, **_options(options, STREWN))
 
