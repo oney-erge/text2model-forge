@@ -1093,6 +1093,29 @@ Each build writes `program.json`, `rig.json`, `motion.npz`, `asset.glb` and `ana
 
 For weighted mesh playback, supply one unanimated GLB skin with unique matching joint names, an unscaled TRS hierarchy and matching inverse binds. Use `@bone` at every point. A connected subtree is sufficient. [The head turn](../examples/asset-language/anatomy/scan.forge) uses only chest, neck and head. The compiler combines axes at coincident pivots into each original bone's local frame, preserves mesh, weights and materials, then decodes the GLB to compare world transforms. It rejects missing or ambiguous bones, skipped parents and changed bind frames. The resulting animation starts at bind. This path assumes the weights already exist.
 
+#### Check every movement of a finished figure
+
+```powershell
+python -m text2model_forge program audit-figure knight.glb --both sweep --from-ground rise --flies fall rise --lets-go fall
+```
+
+`audit-figure` reads any GLB with a skin, clips and things that hang under its hands, from this program or another one. It looks at
+twelve moments of every clip (`--frames`) and names each place where something is that cannot be there:
+
+| Fault | Meaning |
+| --- | --- |
+| a weapon in the body | more than 3 % of a weapon or shield is under the skin, a closed hand not counted |
+| an arm in the body | more than 10 % of a forearm and its hand is in the trunk or a leg |
+| under the ground, above the ground | a foot sinks, or none stands |
+| torn skin | an edge is pulled to more than five times its length |
+| a hand beside the weapon | a hand does not touch what it holds |
+
+Joints are found by their names: `hand`, `lowerarm` or `forearm`, `upperarm`, `clavicle`, and `cloth` for what hangs. Name the clips
+that are meant to do such a thing: `--both` for two hands on the first thing, `--from-ground`, `--flies` and `--lets-go`. A name that
+the file does not have is an error. The answer is `blocked` with a list, worst first, or `unreviewed`: the numbers are right, and
+somebody still has to look. `asset_language/figure_clear.py` holds the repairs, for code that binds figures itself: an arm that opens, an
+elbow that swings out while the hand stays, a wrist that turns a weapon out of the body, and where a weapon falls that was let go.
+
 #### Capture an open hand or another joint family
 
 For a neutral, extended human hand, use the inspector's **Use landmark measurements** or run the following commands.

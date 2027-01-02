@@ -17,6 +17,10 @@ period, minor versions may change experimental worker and UI contracts.
 
 ### Added
 
+- **`program audit-figure FILE.glb`** looks at every movement of a finished figure and names what cannot be: a weapon or an arm in
+  the body, feet under or above the ground, torn skin, a hand that does not touch what it holds. It renders nothing and takes
+  seconds, so a whole set can be checked after every change. Depth is asked in the resting body, which open sleeves and thin cloth
+  do not fool. The repairs for code that binds figures are in `asset_language/figure_clear.py`.
 - **`strew ... shades METRES`** makes one more map of a measured land, `shade`: the ground under what stands there, for a forest floor
   and what grows on it. **`strew ... near METRES`** hands a line on to the engine as a rule, for grass and small stones that are
   too many to be set one by one. Lands without these words come out as before.
