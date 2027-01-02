@@ -67,6 +67,13 @@ def register(subparsers) -> None:
     audit = verbs.add_parser("audit-dof", help="check a Forge clip against its actual local joint limits")
     audit.add_argument("rig", type=Path)
     audit.add_argument("clip", type=Path)
+    figure = verbs.add_parser("audit-figure", help="name every moment in which a figure's weapon, arm, foot or skin is where it cannot be")
+    figure.add_argument("figure", type=Path, help="GLB with a skin, clips, and what it holds hanging under its hands")
+    figure.add_argument("--both", nargs="*", default=[], metavar="CLIP", help="clips in which two hands hold the first thing")
+    figure.add_argument("--from-ground", nargs="*", default=[], metavar="CLIP", help="clips that begin under the ground")
+    figure.add_argument("--flies", nargs="*", default=[], metavar="CLIP", help="clips in which no foot has to stand")
+    figure.add_argument("--lets-go", nargs="*", default=[], metavar="CLIP", help="clips in which a weapon leaves the hand")
+    figure.add_argument("--frames", type=int, default=12, help="moments looked at in each clip")
     handling = verbs.add_parser("handle", help="apply a timed grasp and rigid-body release to a fitted performance")
     handling.add_argument("score", type=Path)
     handling.add_argument("--build", type=Path, required=True)
@@ -538,6 +545,11 @@ def _run(args):
         from ..articulation.motion import MotionClip
         report = audit_dof(ArticulationSpec.model_validate_json(args.rig.read_bytes()), MotionClip.load(args.clip))
         return {**report, "status": "unreviewed" if report["passed"] else "blocked"}
+
+    if args.verb == "audit-figure":
+        from .figure_audit import review
+
+        return review(args.figure, both=args.both, from_ground=args.from_ground, flies=args.flies, lets_go=args.lets_go, frames=args.frames)
 
     if args.verb == "perform":
         from .performance import compile_performance, describe_performance
