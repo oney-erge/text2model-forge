@@ -264,3 +264,27 @@ def test_blender_keeps_the_triangles_of_cloth_whose_two_sides_lie_on_each_other(
     subprocess.run([str(real_blender), "-b", "--factory-startup", "--python-exit-code", "1", "-P", str(script), "--", str(folder)], check=True, capture_output=True)
     made = [level["triangles"] for level in json.loads((folder / "made.json").read_text())["levels"]]
     assert 5700 < made[0] <= 6000 and 1900 < made[1] <= 2000
+
+
+def test_a_closed_lump_does_not_shrink_the_picture_of_everything_else(real_blender, tmp_path):
+    """Six of these triangles are closed around a lump that hangs on the others by one edge. Without a rim nothing can be laid flat:
+    it grew twenty million times, the rest shrank to a dot beside it, and a cloak showed its lining."""
+    from text2model_forge.settings import resolve_settings
+
+    points = np.array([
+        [-4912, -1402, -1102], [-2353, 3142, 564], [-1577, -179, -63], [481, -2328, -2180], [1534, -3916, -581], [-211, 1266, 615],
+        [-659, 1112, 528], [805, -46, 784], [434, 2068, 407], [436, 1062, 549], [3152, 384, 9], [770, 680, 134],
+        [2100, -1843, 335]]) / 1e5
+    faces = np.array([
+        [0, 3, 2], [5, 6, 1], [0, 2, 4], [8, 1, 6], [3, 10, 2], [6, 7, 2], [2, 7, 4], [9, 8, 6], [1, 8, 5], [11, 2, 10],
+        [11, 6, 2], [9, 6, 11], [6, 5, 9], [5, 8, 9], [9, 11, 7], [9, 7, 6], [7, 12, 4], [7, 11, 10], [10, 12, 7]])
+    folder = tmp_path / "thing"
+    folder.mkdir()
+    np.savez(folder / "mesh.npz", points=points, faces=faces, uv=np.zeros((len(faces), 3, 2)), materials=np.zeros(len(faces), int))
+    Image.new("RGB", (8, 8), (200, 90, 40)).save(folder / "color.png")
+    settings = {"crumb": 0.0, **{name: resolve_settings().get(f"models.{name}") for name in ("charts_smooth", "small_chart", "unwrap_steps", "margin_pixels", "samples")}}
+    (folder / "job.json").write_text(json.dumps({"settings": settings, "name": "thing", "color": "color.png", "levels": [{"name": "level_0", "faces": len(faces), "texture": 64}]}))
+    script = Path(models.resource_root()) / "blender" / models.SCRIPT
+    subprocess.run([str(real_blender), "-b", "--factory-startup", "--python-exit-code", "1", "-P", str(script), "--", str(folder)], check=True, capture_output=True)
+    made = json.loads((folder / "made.json").read_text())["levels"][0]
+    assert made["pieces"] == 3 and made["seen_from_in_front"] == 0

@@ -170,7 +170,10 @@ def opened(piece, pairs, lines, ends, cut):
     """Cut every ring and tube open. A piece can only be laid flat in one part if it has one rim.
 
     Walk over a piece from triangle to triangle. The edges that were not needed to reach all of them hang together, and what is
-    left of them without their loose ends joins every rim of the piece with the others."""
+    left of them without their loose ends joins every rim of the piece with the others.
+
+    A rim needs three corners. A closed lump has none, or two if it hangs on the rest by an edge. Blender lays such a piece out
+    without an end, and every other piece shrinks to a dot beside it. So there all the edges that were not needed are cut."""
     beside, reached = [[] for _ in piece], np.zeros(len(piece), bool)
     inner = np.flatnonzero(~cut[lines])
     for k in inner.tolist():
@@ -198,7 +201,8 @@ def opened(piece, pairs, lines, ends, cut):
             rim |= {(int(piece[pairs[k, 0]]), end), (int(piece[pairs[k, 1]]), end)}
     whole = set(lines.tolist())
     odd = {end for edge in range(len(ends)) if edge not in whole for end in ends[edge].tolist()}
-    tips = [spot for spot, edges in at.items() if len(edges) == 1 and spot not in rim and spot[1] not in odd]
+    corners = np.bincount([part for part, _ in rim | {spot for spot in at if spot[1] in odd}], minlength=piece.max() + 1)
+    tips = [spot for spot, edges in at.items() if len(edges) == 1 and spot not in rim and spot[1] not in odd and corners[spot[0]] > 2]
     while tips:
         spot = tips.pop()
         if len(at[spot]) != 1:
