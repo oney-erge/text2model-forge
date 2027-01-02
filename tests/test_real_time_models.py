@@ -4,6 +4,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -248,3 +249,18 @@ def test_blender_bakes_a_light_mesh_that_looks_like_the_heavy_one(real_blender, 
     relief = np.asarray(Image.open(io.BytesIO(blob[view["byteOffset"]:view["byteOffset"] + view["byteLength"]])).convert("RGB"), float)
     assert relief[..., 2].mean() > 235 and relief[..., :2].std() > 4  # it looks outward and is not flat
     assert models.models(program, data, report, tmp_path / "out", blender=Path("nowhere"), reuse=True)["reused"]
+
+
+def test_blender_keeps_the_triangles_of_cloth_whose_two_sides_lie_on_each_other(real_blender, tmp_path):
+    """Every eighth triangle of a ball lies there twice, as it does where a scanned skirt is thinner than a cell of its grid."""
+    ball = trimesh.creation.icosphere(6, 0.5)
+    faces = np.concatenate([ball.faces, ball.faces[::8, ::-1]])
+    folder = tmp_path / "thing"
+    folder.mkdir()
+    np.savez(folder / "mesh.npz", points=ball.vertices, faces=faces, uv=np.zeros((len(faces), 3, 2)), materials=np.zeros(len(faces), int))
+    job = {"settings": {"crumb": 1e-4}, "name": "thing", "levels": [{"name": "level_0", "faces": 6000}, {"name": "level_1", "faces": 2000}]}
+    (folder / "job.json").write_text(json.dumps(job))
+    script = Path(models.resource_root()) / "blender" / models.SCRIPT
+    subprocess.run([str(real_blender), "-b", "--factory-startup", "--python-exit-code", "1", "-P", str(script), "--", str(folder)], check=True, capture_output=True)
+    made = [level["triangles"] for level in json.loads((folder / "made.json").read_text())["levels"]]
+    assert 5700 < made[0] <= 6000 and 1900 < made[1] <= 2000

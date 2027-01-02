@@ -34,6 +34,9 @@ def build(name, data):
     mesh.update(calc_edges=True)
     layer = mesh.uv_layers.new(name="uv")
     layer.data.foreach_set("uv", data["uv"].astype(np.float32).ravel())
+    # Cloth as thin as a grid cell has both its sides on the same three points. Blender counts such a triangle twice and, when it takes some
+    # away, tears the mesh: of 12,863 that were asked for 3,171 were left, all of them holes and folds.
+    mesh.validate()
     mesh.shade_smooth()
     thing = bpy.data.objects.new(name, mesh)
     bpy.context.collection.objects.link(thing)
